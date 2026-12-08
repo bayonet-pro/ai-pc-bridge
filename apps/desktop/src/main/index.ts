@@ -25,6 +25,9 @@ import { createApprovalWindow, createMainWindow, positionBottomRight } from "./w
 
 const SIMULATED_COMMAND = "echo Remove-Item -Recurse";
 const AUDIT_LIMIT = 100;
+const APP_USER_MODEL_ID = "com.aipcbridge.desktop";
+
+app.setAppUserModelId(APP_USER_MODEL_ID);
 
 const configStore = new ConfigStore();
 let settings: DesktopConfig = { mode: "assist", whitelist: [], emergencyAccelerator: "" };
@@ -431,6 +434,14 @@ async function bootstrap(): Promise<void> {
   tray = new Tray(nativeImage.createFromBuffer(createIconPng(32)));
   tray.on("click", () => openPanel());
   refreshTray();
+
+  const smokeExitMs = Number(process.env.AI_PC_BRIDGE_SMOKE_EXIT_MS ?? "");
+  if (Number.isFinite(smokeExitMs) && smokeExitMs > 0) {
+    console.log(`[smoke] ${smokeExitMs}ms 后自动优雅退出`);
+    setTimeout(() => {
+      void quitApp();
+    }, smokeExitMs).unref();
+  }
 
   mainWindow = createMainWindow(normalIcon());
   attachMainWindowHandlers(mainWindow);

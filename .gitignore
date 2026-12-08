@@ -12,5 +12,9 @@ coverage/
 Thumbs.db
 
 sidecars/win-uia/.venv/
+sidecars/win-uia/dist/
 __pycache__/
 *.pyc
+
+release/
+.tmp-bundle/

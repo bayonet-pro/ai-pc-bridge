@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -33,10 +34,35 @@ export interface DaemonHostOptions {
 const START_TIMEOUT_MS = 20_000;
 const POLL_INTERVAL_MS = 150;
 
+function resourcesPath(): string | null {
+  const value = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
 export function resolveDaemonCli(): string {
+  const override = process.env.AI_PC_BRIDGE_DAEMON_CLI;
+  if (override !== undefined && override.trim() !== "" && existsSync(override)) {
+    return override;
+  }
+  const resources = resourcesPath();
+  if (resources !== null) {
+    const packaged = path.join(resources, "daemon", "gateway.mjs");
+    if (existsSync(packaged)) {
+      return packaged;
+    }
+  }
   const require = createRequire(import.meta.url);
   const packageJson = require.resolve("@ai-pc-bridge/daemon/package.json");
   return path.join(path.dirname(packageJson), "dist", "cli", "gateway.js");
+}
+
+function resolveSidecarExeEnv(): Record<string, string> {
+  const resources = resourcesPath();
+  if (resources === null) {
+    return {};
+  }
+  const exe = path.join(resources, "sidecar", "uia_bridge.exe");
+  return existsSync(exe) ? { PC_BRIDGE_UIA_EXE: exe } : {};
 }
 
 async function readRuntimeInfo(filePath: string): Promise<DaemonRuntimeInfo | null> {
@@ -81,6 +107,7 @@ export class DaemonHost {
         AI_PC_BRIDGE_WHITELIST: this.options.whitelist.join(path.delimiter),
         AI_PC_BRIDGE_MODE: this.options.mode,
         AI_PC_BRIDGE_RUNTIME_FILE: this.options.runtimeFile,
+        ...resolveSidecarExeEnv(),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BridgeError } from "../errors.js";
-import { DesktopSidecar } from "./sidecar.js";
+import { DesktopSidecar, findSidecarExe } from "./sidecar.js";
 
 const FAKE = `const readline = require("node:readline");
 const rl = readline.createInterface({ input: process.stdin });
@@ -125,5 +125,39 @@ describe("DesktopSidecar", () => {
     await expect(sidecar.call("ping")).rejects.toMatchObject({
       code: "SIDECAR_UNAVAILABLE",
     });
+  });
+
+  it("findSidecarExe 优先环境变量，其次打包资源与开发构建目录", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "pc-bridge-sidecar-exe-"));
+    try {
+      const devExeDir = path.join(root, "sidecars", "win-uia", "dist");
+      await mkdir(devExeDir, { recursive: true });
+      const devExe = path.join(devExeDir, "uia_bridge.exe");
+      await writeFile(devExe, "fake", "utf8");
+      expect(findSidecarExe(root, undefined, null)).toBe(devExe);
+
+      const resDir = path.join(root, "resources");
+      await mkdir(path.join(resDir, "sidecar"), { recursive: true });
+      const packagedExe = path.join(resDir, "sidecar", "uia_bridge.exe");
+      await writeFile(packagedExe, "fake", "utf8");
+      expect(findSidecarExe(path.join(root, "empty"), undefined, resDir)).toBe(packagedExe);
+
+      const envExe = path.join(root, "env", "uia_bridge.exe");
+      await mkdir(path.dirname(envExe), { recursive: true });
+      await writeFile(envExe, "fake", "utf8");
+      expect(findSidecarExe(devExeDir, envExe, resDir)).toBe(envExe);
+      expect(findSidecarExe(path.join(root, "empty"), path.join(root, "missing.exe"), null)).toBe(
+        devExe,
+      );
+
+      const isolated = await mkdtemp(path.join(tmpdir(), "pc-bridge-sidecar-missing-"));
+      try {
+        expect(findSidecarExe(isolated, undefined, null)).toBeNull();
+      } finally {
+        await rm(isolated, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

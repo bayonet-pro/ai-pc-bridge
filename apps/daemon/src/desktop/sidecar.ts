@@ -10,6 +10,7 @@ import type { BridgeErrorCode } from "../errors.js";
 
 export const SIDECAR_SCRIPT_ENV = "PC_BRIDGE_UIA_SCRIPT";
 export const SIDECAR_PYTHON_ENV = "PC_BRIDGE_UIA_PYTHON";
+export const SIDECAR_EXE_ENV = "PC_BRIDGE_UIA_EXE";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_LOG_TAIL = 2_000;
@@ -19,6 +20,7 @@ export interface DesktopSidecarOptions {
   platform?: NodeJS.Platform;
   scriptPath?: string;
   pythonPath?: string;
+  exePath?: string;
   command?: string;
   args?: readonly string[];
   defaultTimeoutMs?: number;
@@ -44,6 +46,49 @@ export function findSidecarScript(startDir: string = MODULE_DIR): string | null 
     const candidate = path.join(current, "sidecars", "win-uia", "uia_bridge.py");
     if (existsSync(candidate)) {
       return candidate;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return null;
+}
+
+const EXE_RELATIVE_CANDIDATES = [
+  path.join("sidecar", "uia_bridge.exe"),
+  path.join("..", "sidecar", "uia_bridge.exe"),
+  path.join("sidecars", "win-uia", "dist", "uia_bridge.exe"),
+  path.join("sidecars", "win-uia", "uia_bridge.exe"),
+];
+
+export function resourcesPathOf(): string | null {
+  const value = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+export function findSidecarExe(
+  startDir: string = MODULE_DIR,
+  envOverride: string | undefined = process.env[SIDECAR_EXE_ENV],
+  resourcesPath: string | null = resourcesPathOf(),
+): string | null {
+  if (envOverride !== undefined && envOverride.trim() !== "" && existsSync(envOverride)) {
+    return envOverride;
+  }
+  if (resourcesPath !== null) {
+    const packaged = path.join(resourcesPath, "sidecar", "uia_bridge.exe");
+    if (existsSync(packaged)) {
+      return packaged;
+    }
+  }
+  let current = path.resolve(startDir);
+  for (let depth = 0; depth < 10; depth += 1) {
+    for (const relative of EXE_RELATIVE_CANDIDATES) {
+      const candidate = path.join(current, relative);
+      if (existsSync(candidate)) {
+        return candidate;
+      }
     }
     const parent = path.dirname(current);
     if (parent === current) {
@@ -194,18 +239,29 @@ export class DesktopSidecar {
     let command = this.options.command;
     let args = [...(this.options.args ?? [])];
     if (command === undefined) {
-      const scriptPath =
-        this.options.scriptPath ??
-        process.env[SIDECAR_SCRIPT_ENV] ??
-        findSidecarScript();
-      if (scriptPath === null || scriptPath === undefined || !existsSync(scriptPath)) {
-        throw new BridgeError(
-          "SIDECAR_UNAVAILABLE",
-          "缺少桌面侧车脚本 sidecars/win-uia/uia_bridge.py；请确认仓库完整或用 PC_BRIDGE_UIA_SCRIPT 指定路径",
+      const exeCandidate = this.options.exePath ?? findSidecarExe();
+      const exePath =
+        exeCandidate !== null && existsSync(exeCandidate) ? exeCandidate : null;
+      if (exePath !== null) {
+        command = exePath;
+        args = [];
+      } else {
+        const scriptPath =
+          this.options.scriptPath ??
+          process.env[SIDECAR_SCRIPT_ENV] ??
+          findSidecarScript();
+        if (scriptPath === null || scriptPath === undefined || !existsSync(scriptPath)) {
+          throw new BridgeError(
+            "SIDECAR_UNAVAILABLE",
+            "缺少桌面侧车：未找到打包后的 uia_bridge.exe 或开发脚本 sidecars/win-uia/uia_bridge.py；可用 PC_BRIDGE_UIA_EXE / PC_BRIDGE_UIA_SCRIPT 指定路径",
+          );
+        }
+        command = resolvePython(
+          scriptPath,
+          this.options.pythonPath ?? process.env[SIDECAR_PYTHON_ENV],
         );
+        args = [scriptPath];
       }
-      command = resolvePython(scriptPath, this.options.pythonPath ?? process.env[SIDECAR_PYTHON_ENV]);
-      args = [scriptPath];
     }
 
     this.stderrTail = "";
