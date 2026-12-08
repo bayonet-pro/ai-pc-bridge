@@ -75,6 +75,7 @@ export const ApprovalActionTypeSchema = z.enum([
   "office.write",
   "web.submit",
   "web.payment",
+  "web.upload",
   "desktop.input",
   "external.message",
   "credential.access",

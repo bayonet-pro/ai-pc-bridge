@@ -9,12 +9,24 @@ const mockDir = path.resolve(scriptsDir, "../mock");
 export async function startMockServer({ dir, port = 0 }) {
   const htmlTemplate = await readFile(path.join(mockDir, "index.html"), "utf8");
   const script = await readFile(path.join(mockDir, "mock-ai.js"), "utf8");
+  const businessHtml = await readFile(path.join(mockDir, "business.html"), "utf8");
+  const sensitiveHtml = await readFile(path.join(mockDir, "sensitive.html"), "utf8");
   const html = htmlTemplate.replace("__MOCK_WORKDIR_JSON__", JSON.stringify(dir));
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/mock-ai.js") {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       res.end(script);
+      return;
+    }
+    if (url.pathname === "/business.html") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(businessHtml);
+      return;
+    }
+    if (url.pathname === "/sensitive.html") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(sensitiveHtml);
       return;
     }
     if (url.pathname === "/" || url.pathname === "/index.html") {

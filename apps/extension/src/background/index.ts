@@ -1,4 +1,6 @@
 import type { PermissionMode } from "@ai-pc-bridge/shared";
+import { AUTOMATION_EVENT, AUTOMATION_MESSAGE } from "../automation/protocol.js";
+import type { AutomationAction } from "../automation/protocol.js";
 import { DEFAULT_MAX_ROUNDS, RelayController } from "../core/relay.js";
 import type { ParsedCall } from "../protocol/call-block.js";
 import { buildProtocolPrompt } from "../protocol/prompt.js";
@@ -26,6 +28,9 @@ import {
 import type { BridgeConfig } from "../shared/storage.js";
 import { GatewayClient, GatewayRpcError } from "./gateway-client.js";
 import type { ConnectionStatus } from "./gateway-client.js";
+import { TabRegistry } from "./tabs.js";
+import type { TabsApi } from "./tabs.js";
+import { WebController } from "./web.js";
 
 const KEEPALIVE_ALARM = "pc-bridge:keepalive";
 
@@ -45,6 +50,78 @@ let client: GatewayClient | null = null;
 let enabled = false;
 const snapshot: GatewaySnapshot = { mode: null, emergency: false, tools: [], whitelist: [] };
 let ready: Promise<void> | null = null;
+
+const chromeTabsApi: TabsApi = {
+  get: async (tabId) => {
+    const tab = await chrome.tabs.get(tabId);
+    return {
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      active: tab.active,
+      groupId: tab.groupId,
+    };
+  },
+  create: async (options) => {
+    const tab = await chrome.tabs.create(options);
+    return {
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      active: tab.active,
+      groupId: tab.groupId,
+    };
+  },
+  group: async ({ tabIds, groupId }) => {
+    return groupId === undefined
+      ? chrome.tabs.group({ tabIds })
+      : chrome.tabs.group({ tabIds, groupId });
+  },
+  updateGroup: async (groupId, options) => {
+    const update: chrome.tabGroups.UpdateProperties = {};
+    if (options.title !== undefined) {
+      update.title = options.title;
+    }
+    if (options.color !== undefined) {
+      update.color = options.color as chrome.tabGroups.ColorEnum;
+    }
+    if (options.collapsed !== undefined) {
+      update.collapsed = options.collapsed;
+    }
+    await chrome.tabGroups.update(groupId, update);
+  },
+  queryGroups: async ({ title }) => {
+    const groups = await chrome.tabGroups.query(title === undefined ? {} : { title });
+    return groups.map((group) => ({ id: group.id }));
+  },
+};
+
+const tabRegistry = new TabRegistry(storage, chromeTabsApi);
+
+async function sendAutomation(
+  tabId: number,
+  action: AutomationAction,
+  payload: Record<string, unknown> = {},
+): Promise<unknown> {
+  const message = { type: AUTOMATION_MESSAGE, action, payload };
+  try {
+    return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+  } catch {
+    await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      files: ["automation.js"],
+    });
+    return chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+  }
+}
+
+const webController = new WebController({
+  tabs: tabRegistry,
+  send: sendAutomation,
+  notify: (event) => {
+    client?.sendEvent(event);
+  },
+});
 
 function isMode(value: unknown): value is PermissionMode {
   return value === "readonly" || value === "assist" || value === "auto";
@@ -121,9 +198,12 @@ function handleConnectionStatus(_status: ConnectionStatus): void {
   void broadcastStatus();
 }
 
-async function handleReverseRequest(method: string): Promise<unknown> {
+async function handleReverseRequest(method: string, params: unknown): Promise<unknown> {
   if (method === "ping" || method === "web.ping") {
     return { ok: true, from: "extension", at: new Date().toISOString() };
+  }
+  if (method.startsWith("web.")) {
+    return webController.handle(method.slice(4), params);
   }
   throw new Error(`扩展未实现方法: ${method}`);
 }
@@ -382,12 +462,42 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
   }
 }
 
+const REQUEST_TYPES = new Set<string>([
+  "bridge:status",
+  "bridge:set-enabled",
+  "bridge:set-paused",
+  "bridge:handle-message",
+  "bridge:reset-rounds",
+  "bridge:prompt",
+  "bridge:emergency-stop",
+  "popup:get-status",
+  "popup:save-config",
+  "popup:test-connection",
+  "popup:clear-ledger",
+]);
+
 function isExtensionRequest(value: unknown): value is ExtensionRequest {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const type = (value as { type?: unknown }).type;
+  return typeof type === "string" && REQUEST_TYPES.has(type);
+}
+
+interface AutomationEventMessage {
+  type: typeof AUTOMATION_EVENT;
+  event: "takeover" | "abort" | "resume";
+  url?: string;
+}
+
+function isAutomationEvent(value: unknown): value is AutomationEventMessage {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as { type?: unknown; event?: unknown };
   return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { type?: unknown }).type === "string" &&
-    (value as { type: string }).type !== "bridge:status-changed"
+    record.type === AUTOMATION_EVENT &&
+    (record.event === "takeover" || record.event === "abort" || record.event === "resume")
   );
 }
 
@@ -395,6 +505,7 @@ async function init(): Promise<void> {
   await relayStore.load();
   config = await loadConfig(storage);
   enabled = (await loadUiState(storage)).enabled;
+  await tabRegistry.load();
   if (config !== null) {
     ensureClient().start();
   }
@@ -417,6 +528,27 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
       sendResponse({ ok: false, error: errorMessage(error) });
     });
   return true;
+});
+
+chrome.runtime.onMessage.addListener((message: unknown, sender) => {
+  if (!isAutomationEvent(message)) {
+    return false;
+  }
+  const tabId = sender.tab?.id;
+  if (typeof tabId !== "number" || !tabRegistry.has(tabId)) {
+    return false;
+  }
+  webController.markTakeover(
+    tabId,
+    message.event,
+    typeof message.url === "string" ? message.url : undefined,
+  );
+  return false;
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  webController.forget(tabId);
+  void tabRegistry.forget(tabId);
 });
 
 chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });

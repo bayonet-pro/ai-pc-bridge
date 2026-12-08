@@ -109,6 +109,18 @@ interface RpcMessage {
   [key: string]: unknown;
 }
 
+function isRpcErrorResult(
+  value: unknown,
+): value is { __rpcError: { code: string; message: string } } {
+  const record = value as { __rpcError?: { code?: unknown; message?: unknown } } | null;
+  return (
+    typeof record === "object" &&
+    record !== null &&
+    typeof record.__rpcError?.code === "string" &&
+    typeof record.__rpcError.message === "string"
+  );
+}
+
 class WsTestClient {
   readonly messages: RpcMessage[] = [];
   private readonly waiters: Array<{
@@ -127,6 +139,10 @@ class WsTestClient {
       if (message.type === "request" && this.requestHandler) {
         const handler = this.requestHandler;
         void Promise.resolve(handler(message)).then((result) => {
+          if (isRpcErrorResult(result)) {
+            this.send({ id: message.id, type: "response", ok: false, error: result.__rpcError });
+            return;
+          }
           this.send({ id: message.id, type: "response", ok: true, result });
         });
       }
@@ -317,7 +333,7 @@ describe("本地网关 HTTP 边界", () => {
     const state = await httpCall(gateway.port, { path: "/state", token: gateway.token });
     expect(state.status).toBe(200);
     expect(state.json?.mode).toBe("auto");
-    expect((state.json?.tools as unknown[]).length).toBe(9);
+    expect((state.json?.tools as unknown[]).length).toBe(17);
 
     const file = path.join(work, "http-write.txt");
     const written = await httpCall(gateway.port, {
@@ -613,6 +629,7 @@ describe("本地网关 WebSocket 协议", () => {
   });
 
   it("反向 RPC：daemon 可调用扩展，超时与无扩展场景正确报错", async () => {
+    const desktop = await connect("desktop");
     const extension = await connect("extension");
     extension.onRequest((message) => ({ echoed: message.method, params: message.params }));
     const result = (await gateway.callExtension("web.click", { selector: "#send" })) as {
@@ -621,6 +638,27 @@ describe("本地网关 WebSocket 协议", () => {
     };
     expect(result.echoed).toBe("web.click");
     expect(result.params.selector).toBe("#send");
+
+    extension.onRequest(() => ({
+      __rpcError: { code: "TAB_NOT_MANAGED", message: "标签页 #99 不在「AI 格子」内" },
+    }));
+    await expect(gateway.callExtension("web.click", { tabId: 99 })).rejects.toMatchObject({
+      code: "TAB_NOT_MANAGED",
+    });
+
+    extension.send({
+      type: "event",
+      event: {
+        type: "web_takeover",
+        tabId: 12,
+        action: "takeover",
+        url: "http://127.0.0.1/business.html",
+      },
+    });
+    const takeover = await desktop.waitForEvent<{ type: string; tabId: number; action: string }>(
+      (event) => event.type === "web_takeover",
+    );
+    expect(takeover).toMatchObject({ tabId: 12, action: "takeover" });
 
     extension.onRequest(() => new Promise(() => undefined));
     await expect(

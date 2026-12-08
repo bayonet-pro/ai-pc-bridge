@@ -18,6 +18,17 @@ const TOOL_USAGE: Record<string, string> = {
   office_read_pdf_text: "{ path: 绝对路径, maxPages?: 数字, maxChars?: 数字 }",
   shell_run: "{ command: 命令, cwd?: 绝对路径, timeoutMs?: 数字 }",
   csv_aggregate: "{ files: [\"绝对路径\"], valueColumn: 列名, delimiter?: \",\" }",
+  web_open_tab:
+    "{ url: \"https://…\", active?: 布尔 }（只会打开在「AI 格子」标签组，不碰用户个人标签页）",
+  web_list_tabs: "{ }（列出「AI 格子」内标签页的 tabId / 标题 / URL）",
+  web_get_dom_snapshot: "{ tabId: 数字, maxElements?: 1-300 }（返回 e1/e2 句柄，不含原始 HTML）",
+  web_click: "{ tabId: 数字, handle: \"e3\" }",
+  web_fill_input: "{ tabId: 数字, handle: \"e2\", text: 文本 }",
+  web_select: "{ tabId: 数字, handle: \"e4\", value: 选项值 }",
+  web_scroll:
+    "{ tabId: 数字, direction?: \"up\"|\"down\"|\"top\"|\"bottom\", amount?: 1-20, handle?: \"e1\" }",
+  web_upload_file:
+    "{ tabId: 数字, handle: \"e5\", path: 白名单内绝对路径 }（≤5MB，强制人工审批）",
 };
 
 export function buildProtocolPrompt(tools: ToolHint[]): string {

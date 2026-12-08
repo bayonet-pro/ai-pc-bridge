@@ -7,7 +7,7 @@ import type { ApprovalRequest, PermissionMode, StepStatus } from "@ai-pc-bridge/
 import { z } from "zod";
 import { MAX_CHAIN_STEPS, runChain } from "../chain/runner.js";
 import type { ChainRunResult, ChainStepDefinition, ChainStepUpdate } from "../chain/runner.js";
-import { BridgeError } from "../errors.js";
+import { BridgeError, isBridgeErrorCode } from "../errors.js";
 import { PathGuard } from "../fs/path-guard.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer } from "../mcp/server.js";
@@ -535,6 +535,9 @@ export class LocalGateway implements Gateway {
         chainId: ids.chainId,
         stepId: ids.stepId,
       },
+      extension: {
+        call: (method, params, options) => this.callExtension(method, params, options),
+      },
     });
   }
 
@@ -861,6 +864,12 @@ export class LocalGateway implements Gateway {
         this.send(client, { type: "pong", at: new Date().toISOString() });
         return;
       }
+      if (record.type === "event") {
+        if (client.role === "extension") {
+          this.handleExtensionEvent(record.event);
+        }
+        return;
+      }
       this.send(client, { type: "error", message: `未知消息类型: ${String(record.type)}` });
     });
 
@@ -947,13 +956,39 @@ export class LocalGateway implements Gateway {
     if (message.ok) {
       pending.resolve(message.result);
     } else {
+      const code = isBridgeErrorCode(message.error?.code) ? message.error.code : "IO_ERROR";
       pending.reject(
         new BridgeError(
-          "IO_ERROR",
+          code,
           message.error?.message ?? "扩展端返回错误",
         ),
       );
     }
+  }
+
+  private handleExtensionEvent(event: unknown): void {
+    if (typeof event !== "object" || event === null) {
+      return;
+    }
+    const record = event as Record<string, unknown>;
+    if (record.type !== "web_takeover" || typeof record.tabId !== "number") {
+      return;
+    }
+    const action =
+      record.action === "abort" || record.action === "resume" ? record.action : "takeover";
+    this.events.emit({
+      type: "web_takeover",
+      tabId: record.tabId,
+      url: typeof record.url === "string" ? record.url : undefined,
+      action,
+      at: new Date().toISOString(),
+    });
+    void this.safety.audit.log({
+      type: "emergency",
+      action: action === "resume" ? "web_resume" : "web_takeover",
+      summary: `用户接管 AI 格子标签页 #${record.tabId}（${action}）`,
+      detail: { tabId: record.tabId, url: record.url, action },
+    });
   }
 
   private send(client: ClientConnection, message: unknown): void {

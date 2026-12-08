@@ -4,15 +4,8 @@
   "version": "0.1.0",
   "description": "让网页端 AI 在授权范围内安全调用本机工具（AI PC Bridge）",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "alarms"],
-  "host_permissions": [
-    "https://chat.deepseek.com/*",
-    "https://chatgpt.com/*",
-    "https://claude.ai/*",
-    "https://www.doubao.com/*",
-    "http://127.0.0.1/*",
-    "http://localhost/*"
-  ],
+  "permissions": ["storage", "alarms", "tabs", "tabGroups", "scripting"],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",
     "type": "module"

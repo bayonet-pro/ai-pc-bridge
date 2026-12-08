@@ -302,6 +302,39 @@ describe("GatewayClient", () => {
     expect((response?.error as { code?: string }).code).toBe("NOT_FOUND");
   });
 
+  it("反向 RPC 处理器抛出的业务错误码原样回传", async () => {
+    const onRequest = vi.fn(async () => {
+      const error = new Error("标签页 #9 不在「AI 格子」内") as Error & { code: string };
+      error.code = "TAB_NOT_MANAGED";
+      throw error;
+    });
+    const harness = createHarness({ onRequest });
+    harness.client.start();
+    welcome(harness);
+    harness.sockets[0]?.receive({ id: "rpc-3", type: "request", method: "web.click", params: {} });
+    await flush();
+    const response = harness.sockets[0]?.frames().find((item) => item.type === "response");
+    expect(response).toMatchObject({
+      id: "rpc-3",
+      ok: false,
+      error: { code: "TAB_NOT_MANAGED" },
+    });
+  });
+
+  it("sendEvent 仅在连接后发送事件帧", () => {
+    const harness = createHarness();
+    harness.client.start();
+    harness.client.sendEvent({ type: "web_takeover", tabId: 3, action: "takeover" });
+    expect(harness.sockets[0]?.frames().some((frame) => frame.type === "event")).toBe(false);
+    welcome(harness);
+    harness.client.sendEvent({ type: "web_takeover", tabId: 3, action: "takeover" });
+    const frame = harness.sockets[0]?.frames().find((item) => item.type === "event");
+    expect(frame).toEqual({
+      type: "event",
+      event: { type: "web_takeover", tabId: 3, action: "takeover" },
+    });
+  });
+
   it("转发事件帧", () => {
     const harness = createHarness();
     harness.client.start();

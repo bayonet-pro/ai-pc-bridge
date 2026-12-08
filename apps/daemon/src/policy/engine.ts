@@ -12,10 +12,15 @@ import { assessCommandRisk } from "../shell/risk.js";
 export const RED_LINE_TAGS = ["payment", "password", "captcha", "external_send"] as const;
 export type RedLineTag = (typeof RED_LINE_TAGS)[number];
 
-const RED_LINE_ACTION_TYPES: readonly ApprovalActionType[] = ["web.payment", "external.message"];
+const RED_LINE_ACTION_TYPES: readonly ApprovalActionType[] = [
+  "web.payment",
+  "web.upload",
+  "external.message",
+];
 const ASSIST_APPROVAL_ACTION_TYPES: readonly ApprovalActionType[] = [
   "web.submit",
   "web.payment",
+  "web.upload",
   "external.message",
   "desktop.input",
   "credential.access",
@@ -40,6 +45,7 @@ export interface PolicyEvaluationInput {
   descriptor: ToolPolicyInfo;
   args: Record<string, unknown>;
   guard?: PathGuard;
+  extraTags?: readonly string[];
 }
 
 export interface PolicyApprovalSpec {
@@ -97,10 +103,19 @@ export class PolicyEngine {
   async evaluate(input: PolicyEvaluationInput): Promise<PolicyVerdict> {
     const mode = this.currentMode;
     const { descriptor, args } = input;
-    const tags = [...(descriptor.tags ?? [])];
+    const tags = [
+      ...new Set([...(descriptor.tags ?? []), ...(input.extraTags ?? [])]),
+    ];
     let riskLevel = descriptor.riskLevel;
     let highRisk = false;
     let commandDetail = "";
+
+    const dynamicRedLine = input.extraTags?.some((tag) =>
+      (RED_LINE_TAGS as readonly string[]).includes(tag),
+    );
+    if (dynamicRedLine) {
+      riskLevel = maxRisk(riskLevel, "high");
+    }
 
     if (descriptor.name === "shell_run" && typeof args.command === "string") {
       const commandRisk = assessCommandRisk(args.command);
@@ -255,6 +270,15 @@ export class PolicyEngine {
       scope = "command";
       targets.push(typeof args.cwd === "string" ? args.cwd : "默认授权目录");
       summary = `执行终端命令: ${truncate(args.command, 200)}`;
+    } else if (typeof args.tabId === "number") {
+      scope = "webpage";
+      targets.push(`AI 格子标签页 #${args.tabId}`);
+      if (typeof args.path === "string") {
+        targets.push(args.path);
+        summary = `上传文件 ${truncate(args.path, 160)} 到标签页 #${args.tabId}`;
+      } else {
+        summary = `${descriptor.name} 操作标签页 #${args.tabId}`;
+      }
     } else if (typeof args.path === "string") {
       scope = "file";
       targets.push(args.path);

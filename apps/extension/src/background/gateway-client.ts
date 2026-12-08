@@ -76,6 +76,11 @@ const defaultTimers: TimerApi = {
   },
 };
 
+function errorCodeOf(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && code !== "" ? code : "IO_ERROR";
+}
+
 export class GatewayClient {
   private readonly options: GatewayClientOptions;
   private readonly timers: TimerApi;
@@ -113,6 +118,10 @@ export class GatewayClient {
 
   isConnected(): boolean {
     return this.status.state === "connected" && this.socket !== null && this.socket.readyState === OPEN;
+  }
+
+  sendEvent(event: unknown): void {
+    this.send({ type: "event", event });
   }
 
   start(): void {
@@ -367,7 +376,7 @@ export class GatewayClient {
         type: "response",
         ok: false,
         error: {
-          code: "IO_ERROR",
+          code: errorCodeOf(error),
           message: error instanceof Error ? error.message : String(error),
         },
       });

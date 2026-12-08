@@ -16,11 +16,16 @@ export interface ToolEnforcement {
   stepId?: string;
 }
 
+export interface ExtensionBridge {
+  call: (method: string, params?: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
+}
+
 export interface ToolContext {
   guard: PathGuard;
   snapshots: SnapshotStore;
   signal?: AbortSignal;
   enforcement?: ToolEnforcement;
+  extension?: ExtensionBridge;
 }
 
 export interface ToolSuccess {

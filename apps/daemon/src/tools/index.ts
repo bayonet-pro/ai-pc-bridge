@@ -1,11 +1,9 @@
-import { randomUUID } from "node:crypto";
 import type { ApprovalActionType, RiskLevel } from "@ai-pc-bridge/shared";
 import { z } from "zod";
 import { BridgeError } from "../errors.js";
-import { PathGuard } from "../fs/path-guard.js";
-import { isRecord } from "../policy/engine.js";
-import type { PolicyVerdict, ToolPolicyInfo } from "../policy/engine.js";
 import { SnapshotStore } from "../storage/snapshots.js";
+import { PathGuard } from "../fs/path-guard.js";
+import { enforceToolPolicy, toPolicyInfo } from "./policy-gate.js";
 import {
   CsvAggregateArgs,
   csvAggregate,
@@ -30,6 +28,24 @@ import {
 } from "./office.js";
 import { ShellRunArgs, shellRun } from "./shell.js";
 import type { ToolContext, ToolEnforcement, ToolSuccess } from "./types.js";
+import {
+  WebClickArgs,
+  WebFillInputArgs,
+  WebListTabsArgs,
+  WebOpenTabArgs,
+  WebScrollArgs,
+  WebSelectArgs,
+  WebSnapshotArgs,
+  WebUploadFileArgs,
+  webClick,
+  webFillInput,
+  webGetDomSnapshot,
+  webListTabs,
+  webOpenTab,
+  webScroll,
+  webSelect,
+  webUploadFile,
+} from "./web.js";
 
 export interface ToolDescriptor {
   name: string;
@@ -106,6 +122,61 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     schema: CsvAggregateArgs,
     readOnly: true,
   },
+  {
+    name: "web_open_tab",
+    description:
+      "在浏览器「AI 格子」标签组中打开网页（只有格子内标签可被 web_* 操作，不会影响用户个人标签页）。",
+    riskLevel: "low",
+    schema: WebOpenTabArgs,
+  },
+  {
+    name: "web_list_tabs",
+    description: "列出当前「AI 格子」内的标签页（tabId / 标题 / URL），绝不暴露用户个人标签页。",
+    riskLevel: "low",
+    schema: WebListTabsArgs,
+    readOnly: true,
+  },
+  {
+    name: "web_get_dom_snapshot",
+    description:
+      "提取格子内标签页当前可视/可交互元素（按钮、链接、输入框、下拉框、文件框），分配 e1/e2 短句柄并返回精简语义信息；不回传原始 HTML。",
+    riskLevel: "low",
+    schema: WebSnapshotArgs,
+    readOnly: true,
+  },
+  {
+    name: "web_click",
+    description: "点击格子内标签页中快照句柄对应的元素（如 e3）；敏感页面会触发人工审批。",
+    riskLevel: "medium",
+    schema: WebClickArgs,
+  },
+  {
+    name: "web_fill_input",
+    description: "向格子内标签页的输入框/文本域（快照句柄）填入文本；密码等敏感页面会触发人工审批。",
+    riskLevel: "medium",
+    schema: WebFillInputArgs,
+  },
+  {
+    name: "web_select",
+    description: "选择格子内标签页中下拉框（快照句柄）的指定选项值。",
+    riskLevel: "medium",
+    schema: WebSelectArgs,
+  },
+  {
+    name: "web_scroll",
+    description: "滚动格子内标签页（方向 up/down/top/bottom，可指定句柄滚动到该元素）。",
+    riskLevel: "low",
+    schema: WebScrollArgs,
+    readOnly: true,
+  },
+  {
+    name: "web_upload_file",
+    description:
+      "把白名单目录内的文件（≤5MB）注入格子内页面的 <input type=file>：经 PathGuard 校验、base64 传输，扩展侧用 DataTransfer 构造 File 后触发 change；上传操作强制人工审批。",
+    riskLevel: "high",
+    schema: WebUploadFileArgs,
+    actionType: "web.upload",
+  },
 ];
 
 type ToolHandler = (rawArgs: unknown, ctx: ToolContext) => Promise<ToolSuccess>;
@@ -122,20 +193,19 @@ const HANDLERS: Record<string, ToolHandler> = {
     officeReadPdfText(OfficeReadPdfTextArgs.parse(rawArgs), ctx),
   shell_run: (rawArgs, ctx) => shellRun(ShellRunArgs.parse(rawArgs), ctx),
   csv_aggregate: (rawArgs, ctx) => csvAggregate(CsvAggregateArgs.parse(rawArgs), ctx),
+  web_open_tab: (rawArgs, ctx) => webOpenTab(WebOpenTabArgs.parse(rawArgs), ctx),
+  web_list_tabs: (rawArgs, ctx) => webListTabs(WebListTabsArgs.parse(rawArgs), ctx),
+  web_get_dom_snapshot: (rawArgs, ctx) =>
+    webGetDomSnapshot(WebSnapshotArgs.parse(rawArgs), ctx),
+  web_click: (rawArgs, ctx) => webClick(WebClickArgs.parse(rawArgs), ctx),
+  web_fill_input: (rawArgs, ctx) => webFillInput(WebFillInputArgs.parse(rawArgs), ctx),
+  web_select: (rawArgs, ctx) => webSelect(WebSelectArgs.parse(rawArgs), ctx),
+  web_scroll: (rawArgs, ctx) => webScroll(WebScrollArgs.parse(rawArgs), ctx),
+  web_upload_file: (rawArgs, ctx) => webUploadFile(WebUploadFileArgs.parse(rawArgs), ctx),
 };
 
 export function listTools(): readonly ToolDescriptor[] {
   return TOOL_DEFINITIONS;
-}
-
-function toPolicyInfo(tool: string, descriptor: ToolDescriptor | undefined): ToolPolicyInfo {
-  return {
-    name: tool,
-    riskLevel: descriptor?.riskLevel ?? "medium",
-    readOnly: descriptor?.readOnly ?? false,
-    actionType: descriptor?.actionType,
-    tags: descriptor?.tags,
-  };
 }
 
 async function enforcePolicy(
@@ -143,85 +213,9 @@ async function enforcePolicy(
   rawArgs: unknown,
   ctx: ToolContext,
   enforcement: ToolEnforcement,
-): Promise<{ verdict: PolicyVerdict; argsRecord: Record<string, unknown> }> {
-  const argsRecord = isRecord(rawArgs) ? rawArgs : {};
+): Promise<void> {
   const descriptor = TOOL_DEFINITIONS.find((definition) => definition.name === name);
-  const auditBase = {
-    callId: enforcement.callId,
-    chainId: enforcement.chainId,
-    stepId: enforcement.stepId,
-    tool: name,
-  };
-
-  if (enforcement.emergency?.isTriggered) {
-    throw new BridgeError("EMERGENCY_STOP", "全局急停已触发，拒绝执行任何工具调用");
-  }
-
-  const verdict = await enforcement.policy.evaluate({
-    tool: name,
-    descriptor: toPolicyInfo(name, descriptor),
-    args: argsRecord,
-    guard: ctx.guard,
-  });
-  await enforcement.audit?.log({
-    ...auditBase,
-    type: "decision",
-    mode: verdict.mode,
-    action: verdict.action,
-    riskLevel: verdict.riskLevel,
-    summary: verdict.reason,
-    args: argsRecord,
-  });
-
-  if (verdict.action === "deny") {
-    throw new BridgeError("PERMISSION_DENIED", `策略拒绝：${verdict.reason}`);
-  }
-
-  if (verdict.action === "approval") {
-    const spec = verdict.approval;
-    if (!spec) {
-      throw new BridgeError("IO_ERROR", `策略判定需要审批但未提供审批详情: ${name}`);
-    }
-    if (enforcement.emergency?.isTriggered) {
-      throw new BridgeError("EMERGENCY_STOP", "全局急停已触发，审批请求被拒绝");
-    }
-    const outcome = await enforcement.approvals.request(
-      {
-        callId: enforcement.callId ?? `call-${randomUUID().slice(0, 8)}`,
-        stepId: enforcement.stepId,
-        tool: name,
-        actionType: spec.actionType,
-        summary: spec.summary,
-        impact: spec.impact,
-        riskLevel: spec.riskLevel,
-      },
-      { signal: ctx.signal },
-    );
-    await enforcement.audit?.log({
-      ...auditBase,
-      type: "approval_decision",
-      mode: verdict.mode,
-      action: outcome.decision,
-      riskLevel: spec.riskLevel,
-      summary: `审批结果 ${outcome.decision}（${outcome.decidedBy}）: ${spec.summary}`,
-      detail: { approvalId: outcome.approvalId, reason: outcome.reason },
-    });
-    if (outcome.decision === "deny") {
-      if (outcome.decidedBy === "emergency_stop") {
-        throw new BridgeError("EMERGENCY_STOP", "全局急停，挂起审批已拒绝");
-      }
-      const reason = outcome.decidedBy === "timeout" ? "审批超时" : "用户拒绝";
-      throw new BridgeError("PERMISSION_DENIED", `${reason}：${spec.summary}`);
-    }
-    if (outcome.decision === "takeover") {
-      throw new BridgeError("TAKEN_OVER", "用户已人工接管该操作，AI 执行中止");
-    }
-    if (enforcement.emergency?.isTriggered) {
-      throw new BridgeError("EMERGENCY_STOP", "全局急停已触发，工具调用中止");
-    }
-  }
-
-  return { verdict, argsRecord };
+  await enforceToolPolicy(name, toPolicyInfo(name, descriptor), rawArgs, ctx, enforcement);
 }
 
 export async function executeTool(
@@ -302,6 +296,7 @@ export function createToolContext(
     deniedPaths?: string[];
     signal?: AbortSignal;
     enforcement?: ToolEnforcement;
+    extension?: ToolContext["extension"];
   },
 ): ToolContext {
   return {
@@ -309,5 +304,6 @@ export function createToolContext(
     snapshots: new SnapshotStore(options?.snapshotDir),
     signal: options?.signal,
     enforcement: options?.enforcement,
+    extension: options?.extension,
   };
 }

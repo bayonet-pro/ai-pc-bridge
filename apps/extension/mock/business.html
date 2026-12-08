@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mock 业务页面 · 普通表单</title>
+    <style>
+      body {
+        font-family: system-ui, "Segoe UI", sans-serif;
+        margin: 0 auto;
+        max-width: 720px;
+        padding: 24px 20px 80px;
+        color: #1f2933;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      section {
+        border: 1px solid #d9e2ec;
+        border-radius: 10px;
+        padding: 16px;
+        margin: 16px 0;
+      }
+      label {
+        display: block;
+        margin: 10px 0 4px;
+        font-weight: 600;
+      }
+      input[type="text"],
+      select,
+      textarea {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #9fb3c8;
+        border-radius: 6px;
+        font: inherit;
+      }
+      textarea {
+        min-height: 72px;
+      }
+      button {
+        margin-top: 12px;
+        padding: 8px 18px;
+        border: 0;
+        border-radius: 6px;
+        background: #2563eb;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+      .result {
+        margin-top: 10px;
+        padding: 8px;
+        background: #f0f4f8;
+        border-radius: 6px;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 13px;
+        white-space: pre-wrap;
+        min-height: 20px;
+      }
+      .filler p {
+        color: #52606d;
+        line-height: 1.7;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Mock 业务页面 · 普通表单</h1>
+    <p>供 Step 8 真实 Chrome E2E 使用：表单填写 / 下拉选择 / 文件上传 / 点击 / 滚动。</p>
+
+    <section>
+      <h2>表单区</h2>
+      <form id="order-form">
+        <label for="name">姓名</label>
+        <input id="name" name="name" type="text" placeholder="请输入姓名" />
+        <label for="plan">套餐</label>
+        <select id="plan" name="plan">
+          <option value="basic">基础版</option>
+          <option value="pro">专业版</option>
+          <option value="team">团队版</option>
+        </select>
+        <label for="note">备注</label>
+        <textarea id="note" name="note" placeholder="补充说明"></textarea>
+        <button id="submit-form" type="submit">提交表单</button>
+      </form>
+      <div id="form-result" class="result"></div>
+    </section>
+
+    <section>
+      <h2>文件上传区</h2>
+      <input id="file-input" type="file" />
+      <div id="file-result" class="result"></div>
+    </section>
+
+    <section>
+      <h2>点击区</h2>
+      <button id="click-target" type="button">开始测试</button>
+      <div id="click-result" class="result"></div>
+    </section>
+
+    <section class="filler">
+      <h2>长内容区（用于滚动）</h2>
+      <div id="filler-lines"></div>
+      <p id="bottom-anchor">—— 页面底部锚点 ——</p>
+    </section>
+
+    <script>
+      window.__bizState = {
+        submitted: null,
+        uploaded: null,
+        clicks: 0,
+        scrollEvents: 0,
+      };
+
+      const form = document.getElementById("order-form");
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const data = {
+          name: document.getElementById("name").value,
+          plan: document.getElementById("plan").value,
+          note: document.getElementById("note").value,
+        };
+        window.__bizState.submitted = data;
+        document.getElementById("form-result").textContent = "已提交: " + JSON.stringify(data);
+      });
+
+      document.getElementById("file-input").addEventListener("change", (event) => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) {
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          window.__bizState.uploaded = {
+            name: file.name,
+            size: file.size,
+            text: String(reader.result),
+          };
+          document.getElementById("file-result").textContent =
+            "已上传: " + file.name + "（" + file.size + " 字节）";
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById("click-target").addEventListener("click", () => {
+        window.__bizState.clicks += 1;
+        document.getElementById("click-result").textContent =
+          "点击次数: " + window.__bizState.clicks;
+      });
+
+      window.addEventListener("scroll", () => {
+        window.__bizState.scrollEvents += 1;
+        document.getElementById("bottom-anchor").textContent =
+          "—— 页面底部锚点（scrollY " + Math.round(window.scrollY) + "）——";
+      });
+
+      const filler = document.getElementById("filler-lines");
+      for (let index = 1; index <= 40; index += 1) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = "第 " + index + " 段占位内容，用于制造足够长的滚动区域。";
+        filler.appendChild(paragraph);
+      }
+    </script>
+  </body>
+</html>

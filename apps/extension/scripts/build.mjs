@@ -57,6 +57,12 @@ const targets = [
   },
   {
     ...common,
+    entryPoints: [path.join(packageRoot, "src/automation/index.ts")],
+    outfile: path.join(distDir, "automation.js"),
+    format: "iife",
+  },
+  {
+    ...common,
     entryPoints: [path.join(packageRoot, "src/popup/index.ts")],
     outfile: path.join(distDir, "popup/index.js"),
     format: "iife",

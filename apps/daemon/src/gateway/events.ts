@@ -39,6 +39,13 @@ export type GatewayEvent =
   | { type: "emergency_state_changed"; triggered: boolean; reason?: string; at: string }
   | { type: "whitelist_changed"; paths: string[] }
   | {
+      type: "web_takeover";
+      tabId: number;
+      url?: string;
+      action: "takeover" | "abort" | "resume";
+      at: string;
+    }
+  | {
       type: "client_status";
       clientId: string;
       role: ClientRole;

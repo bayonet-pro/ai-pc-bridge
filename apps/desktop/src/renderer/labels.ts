@@ -15,6 +15,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "office.write": "写入办公文档",
   "web.submit": "网页提交",
   "web.payment": "支付操作",
+  "web.upload": "网页上传文件",
   "desktop.input": "桌面输入",
   "external.message": "发送外部消息",
   "credential.access": "访问凭据",
