@@ -10,6 +10,7 @@ export type BridgeErrorCode =
   | "PARSE_ERROR"
   | "UNKNOWN_TOOL"
   | "IO_ERROR"
+  | "ABORTED"
   | "PERMISSION_DENIED";
 
 export class BridgeError extends Error {

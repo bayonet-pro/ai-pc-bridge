@@ -1,0 +1,240 @@
+import { randomUUID } from "node:crypto";
+import type { RiskLevel } from "@ai-pc-bridge/shared";
+import { BridgeError } from "../errors.js";
+import { TOOL_DEFINITIONS, executeTool } from "../tools/index.js";
+import type { ToolContext } from "../tools/types.js";
+
+export const MAX_CHAIN_STEPS = 32;
+
+export interface ChainStepDefinition {
+  id: string;
+  tool: string;
+  args?: unknown;
+  saveAs?: string;
+}
+
+export interface ChainRunOptions {
+  compact?: boolean;
+  signal?: AbortSignal;
+}
+
+export type ChainStepStatus = "succeeded" | "failed" | "cancelled" | "skipped";
+
+export interface ChainStepResult {
+  id: string;
+  tool: string;
+  status: ChainStepStatus;
+  durationMs: number;
+  summary: string;
+  riskLevel?: RiskLevel;
+  truncated?: boolean;
+  artifactPaths: string[];
+  error?: { code: string; message: string };
+  data?: unknown;
+}
+
+export interface ChainRunResult {
+  chainId: string;
+  ok: boolean;
+  compact: boolean;
+  cancelled: boolean;
+  durationMs: number;
+  steps: ChainStepResult[];
+  summary: string;
+}
+
+const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_$.\-]+)\s*\}\}/g;
+
+function stringifyValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
+function lookupBinding(bindings: ReadonlyMap<string, unknown>, pathExpression: string): unknown {
+  const segments = pathExpression.split(".");
+  const root = segments.shift();
+  if (!root || !bindings.has(root)) {
+    throw new BridgeError("INVALID_ARGUMENT", `模板变量不存在: {{${pathExpression}}}`);
+  }
+  let current: unknown = bindings.get(root);
+  for (const segment of segments) {
+    if (current === null || current === undefined) {
+      throw new BridgeError("INVALID_ARGUMENT", `模板变量路径无效: {{${pathExpression}}}`);
+    }
+    if (Array.isArray(current)) {
+      const index = Number(segment);
+      if (!Number.isInteger(index) || index < 0 || index >= current.length) {
+        throw new BridgeError("INVALID_ARGUMENT", `模板变量数组下标无效: {{${pathExpression}}}`);
+      }
+      current = current[index];
+      continue;
+    }
+    if (typeof current !== "object") {
+      throw new BridgeError("INVALID_ARGUMENT", `模板变量路径无效: {{${pathExpression}}}`);
+    }
+    const record = current as Record<string, unknown>;
+    if (!(segment in record)) {
+      throw new BridgeError("INVALID_ARGUMENT", `模板变量路径不存在: {{${pathExpression}}}`);
+    }
+    current = record[segment];
+  }
+  return current;
+}
+
+export function resolveTemplates(
+  value: unknown,
+  bindings: ReadonlyMap<string, unknown>,
+): unknown {
+  if (typeof value === "string") {
+    const whole = /^\{\{\s*([A-Za-z0-9_$.\-]+)\s*\}\}$/.exec(value);
+    if (whole) {
+      return lookupBinding(bindings, whole[1] ?? "");
+    }
+    return value.replace(PLACEHOLDER, (_match, pathExpression: string) =>
+      stringifyValue(lookupBinding(bindings, pathExpression)),
+    );
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveTemplates(item, bindings));
+  }
+  if (value !== null && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = resolveTemplates(item, bindings);
+    }
+    return result;
+  }
+  return value;
+}
+
+function validateSteps(steps: ChainStepDefinition[]): void {
+  if (steps.length === 0) {
+    throw new BridgeError("INVALID_ARGUMENT", "串联任务至少需要 1 个步骤");
+  }
+  if (steps.length > MAX_CHAIN_STEPS) {
+    throw new BridgeError(
+      "INVALID_ARGUMENT",
+      `串联步骤数超过上限（${steps.length} > ${MAX_CHAIN_STEPS}）`,
+    );
+  }
+  const seen = new Set<string>();
+  for (const step of steps) {
+    if (!step.id || step.id.trim() === "") {
+      throw new BridgeError("INVALID_ARGUMENT", "串联步骤缺少 id");
+    }
+    if (seen.has(step.id)) {
+      throw new BridgeError("INVALID_ARGUMENT", `串联步骤 id 重复: ${step.id}`);
+    }
+    seen.add(step.id);
+    if (!TOOL_DEFINITIONS.some((definition) => definition.name === step.tool)) {
+      throw new BridgeError("UNKNOWN_TOOL", `未知工具: ${step.tool}`);
+    }
+  }
+}
+
+export async function runChain(
+  steps: ChainStepDefinition[],
+  ctx: ToolContext,
+  options: ChainRunOptions = {},
+): Promise<ChainRunResult> {
+  validateSteps(steps);
+  const compact = options.compact ?? true;
+  const chainStartedAt = Date.now();
+  const bindings = new Map<string, unknown>();
+  const results: ChainStepResult[] = [];
+  let stopped = false;
+  let cancelled = false;
+
+  for (const step of steps) {
+    if (options.signal?.aborted) {
+      cancelled = true;
+    }
+    if (stopped || cancelled) {
+      results.push({
+        id: step.id,
+        tool: step.tool,
+        status: "skipped",
+        durationMs: 0,
+        summary: cancelled ? "未执行（任务已取消）" : "未执行（前序步骤失败）",
+        artifactPaths: [],
+      });
+      continue;
+    }
+    const stepStartedAt = Date.now();
+    const descriptor = TOOL_DEFINITIONS.find((definition) => definition.name === step.tool);
+    try {
+      const resolvedArgs = resolveTemplates(step.args ?? {}, bindings);
+      const result = await executeTool(step.tool, resolvedArgs, {
+        ...ctx,
+        signal: options.signal ?? ctx.signal,
+      });
+      bindings.set(step.id, result);
+      if (step.saveAs) {
+        bindings.set(step.saveAs, result);
+      }
+      bindings.set("last", result);
+      results.push({
+        id: step.id,
+        tool: step.tool,
+        status: "succeeded",
+        durationMs: Date.now() - stepStartedAt,
+        summary: result.summary,
+        riskLevel: descriptor?.riskLevel,
+        truncated: result.truncated,
+        artifactPaths: (result.artifacts ?? []).map((artifact) => artifact.path),
+        ...(compact ? {} : { data: result.data }),
+      });
+    } catch (error) {
+      const durationMs = Date.now() - stepStartedAt;
+      const bridgeError =
+        error instanceof BridgeError
+          ? error
+          : new BridgeError("IO_ERROR", error instanceof Error ? error.message : String(error));
+      if (bridgeError.code === "ABORTED" || options.signal?.aborted) {
+        cancelled = true;
+        results.push({
+          id: step.id,
+          tool: step.tool,
+          status: "cancelled",
+          durationMs,
+          summary: "已取消",
+          riskLevel: descriptor?.riskLevel,
+          artifactPaths: [],
+          error: { code: bridgeError.code, message: bridgeError.message },
+        });
+        continue;
+      }
+      stopped = true;
+      results.push({
+        id: step.id,
+        tool: step.tool,
+        status: "failed",
+        durationMs,
+        summary: `步骤失败: ${bridgeError.message}`,
+        riskLevel: descriptor?.riskLevel,
+        artifactPaths: [],
+        error: { code: bridgeError.code, message: bridgeError.message },
+      });
+    }
+  }
+
+  return {
+    chainId: `chain-${randomUUID().slice(0, 8)}`,
+    ok: !stopped && !cancelled,
+    compact,
+    cancelled,
+    durationMs: Date.now() - chainStartedAt,
+    steps: results,
+    summary: results
+      .map((step) => `[${step.status}] ${step.id}: ${step.summary}`)
+      .join("\n"),
+  };
+}

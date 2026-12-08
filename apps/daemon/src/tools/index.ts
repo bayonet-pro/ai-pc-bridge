@@ -4,6 +4,10 @@ import { BridgeError } from "../errors.js";
 import { PathGuard } from "../fs/path-guard.js";
 import { SnapshotStore } from "../storage/snapshots.js";
 import {
+  CsvAggregateArgs,
+  csvAggregate,
+} from "./csv.js";
+import {
   FsListDirArgs,
   FsReadTextArgs,
   FsSearchFilesArgs,
@@ -21,6 +25,7 @@ import {
   officeReadPdfText,
   officeWriteExcel,
 } from "./office.js";
+import { ShellRunArgs, shellRun } from "./shell.js";
 import type { ToolContext, ToolSuccess } from "./types.js";
 
 export interface ToolDescriptor {
@@ -73,6 +78,19 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     riskLevel: "low",
     schema: OfficeReadPdfTextArgs,
   },
+  {
+    name: "shell_run",
+    description:
+      "在授权目录内执行终端命令（默认 30s 超时、输出截断）；返回值带独立风险评估结果（低/中/高/危急 + 命中规则）。",
+    riskLevel: "medium",
+    schema: ShellRunArgs,
+  },
+  {
+    name: "csv_aggregate",
+    description: "汇总多个 CSV 文件的指定数值列，返回逐个文件的行数/合计与可写入 Excel 的结果行。",
+    riskLevel: "low",
+    schema: CsvAggregateArgs,
+  },
 ];
 
 type ToolHandler = (rawArgs: unknown, ctx: ToolContext) => Promise<ToolSuccess>;
@@ -87,6 +105,8 @@ const HANDLERS: Record<string, ToolHandler> = {
     officeWriteExcel(OfficeWriteExcelArgs.parse(rawArgs), ctx),
   office_read_pdf_text: (rawArgs, ctx) =>
     officeReadPdfText(OfficeReadPdfTextArgs.parse(rawArgs), ctx),
+  shell_run: (rawArgs, ctx) => shellRun(ShellRunArgs.parse(rawArgs), ctx),
+  csv_aggregate: (rawArgs, ctx) => csvAggregate(CsvAggregateArgs.parse(rawArgs), ctx),
 };
 
 export function listTools(): readonly ToolDescriptor[] {
@@ -135,10 +155,11 @@ function normalizeToolError(error: unknown, tool: string): BridgeError {
 
 export function createToolContext(
   whitelist: string[],
-  options?: { snapshotDir?: string; deniedPaths?: string[] },
+  options?: { snapshotDir?: string; deniedPaths?: string[]; signal?: AbortSignal },
 ): ToolContext {
   return {
     guard: new PathGuard({ whitelist, deniedPaths: options?.deniedPaths }),
     snapshots: new SnapshotStore(options?.snapshotDir),
+    signal: options?.signal,
   };
 }

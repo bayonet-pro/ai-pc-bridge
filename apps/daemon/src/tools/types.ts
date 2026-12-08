@@ -5,6 +5,7 @@ import type { SnapshotStore } from "../storage/snapshots.js";
 export interface ToolContext {
   guard: PathGuard;
   snapshots: SnapshotStore;
+  signal?: AbortSignal;
 }
 
 export interface ToolSuccess {
