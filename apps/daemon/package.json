@@ -4,19 +4,27 @@
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
+  "bin": {
+    "ai-pc-bridge-mcp": "./dist/cli/mcp-stdio.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "debug:gateway": "node scripts/debug-gateway.mjs",
+    "debug:mcp": "node scripts/debug-mcp.mjs"
   },
   "dependencies": {
     "@ai-pc-bridge/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "exceljs": "^4.4.0",
     "unpdf": "^1.0.0",
+    "ws": "^8.23.1",
     "zod": "^3.24.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.2",
     "pdf-lib": "^1.17.1"
   }
 }

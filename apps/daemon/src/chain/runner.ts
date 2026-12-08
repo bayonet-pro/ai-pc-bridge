@@ -13,9 +13,22 @@ export interface ChainStepDefinition {
   saveAs?: string;
 }
 
+export interface ChainStepUpdate {
+  chainId: string;
+  stepId: string;
+  tool: string;
+  index: number;
+  total: number;
+  status: "running" | ChainStepStatus;
+  durationMs?: number;
+  summary?: string;
+  error?: { code: string; message: string };
+}
+
 export interface ChainRunOptions {
   compact?: boolean;
   signal?: AbortSignal;
+  onStep?: (update: ChainStepUpdate) => void;
 }
 
 export type ChainStepStatus = "succeeded" | "failed" | "cancelled" | "skipped";
@@ -154,12 +167,28 @@ export async function runChain(
   let stopped = false;
   let cancelled = false;
 
-  for (const step of steps) {
+  const total = steps.length;
+  const record = (index: number, result: ChainStepResult): void => {
+    results.push(result);
+    options.onStep?.({
+      chainId,
+      stepId: result.id,
+      tool: result.tool,
+      index,
+      total,
+      status: result.status,
+      durationMs: result.durationMs,
+      summary: result.summary,
+      error: result.error,
+    });
+  };
+
+  for (const [index, step] of steps.entries()) {
     if (options.signal?.aborted) {
       cancelled = true;
     }
     if (stopped || cancelled) {
-      results.push({
+      record(index, {
         id: step.id,
         tool: step.tool,
         status: "skipped",
@@ -169,6 +198,14 @@ export async function runChain(
       });
       continue;
     }
+    options.onStep?.({
+      chainId,
+      stepId: step.id,
+      tool: step.tool,
+      index,
+      total,
+      status: "running",
+    });
     const stepStartedAt = Date.now();
     const descriptor = TOOL_DEFINITIONS.find((definition) => definition.name === step.tool);
     try {
@@ -185,7 +222,7 @@ export async function runChain(
         bindings.set(step.saveAs, result);
       }
       bindings.set("last", result);
-      results.push({
+      record(index, {
         id: step.id,
         tool: step.tool,
         status: "succeeded",
@@ -204,7 +241,7 @@ export async function runChain(
           : new BridgeError("IO_ERROR", error instanceof Error ? error.message : String(error));
       if (bridgeError.code === "ABORTED" || options.signal?.aborted) {
         cancelled = true;
-        results.push({
+        record(index, {
           id: step.id,
           tool: step.tool,
           status: "cancelled",
@@ -218,7 +255,7 @@ export async function runChain(
       }
       if (bridgeError.code === "TAKEN_OVER" || bridgeError.code === "EMERGENCY_STOP") {
         cancelled = true;
-        results.push({
+        record(index, {
           id: step.id,
           tool: step.tool,
           status: "cancelled",
@@ -234,7 +271,7 @@ export async function runChain(
         continue;
       }
       stopped = true;
-      results.push({
+      record(index, {
         id: step.id,
         tool: step.tool,
         status: "failed",

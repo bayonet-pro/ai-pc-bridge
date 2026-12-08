@@ -15,6 +15,7 @@ export type {
   ChainStepDefinition,
   ChainStepResult,
   ChainStepStatus,
+  ChainStepUpdate,
 } from "./chain/runner.js";
 export { killProcessTree, runShellCommand } from "./shell/exec.js";
 export type { ShellRunOptions, ShellRunOutcome } from "./shell/exec.js";
@@ -53,3 +54,40 @@ export type {
   ToolPolicyInfo,
 } from "./policy/index.js";
 export type { ToolArtifact, RiskLevel } from "@ai-pc-bridge/shared";
+export {
+  GATEWAY_HOST,
+  LocalGateway,
+  TOKEN_BYTES,
+  createGateway,
+  generateToken,
+  isHostAllowed,
+  isOriginAllowed,
+  readRuntimeFile,
+  removeRuntimeFile,
+  runtimeFilePath,
+  startGateway,
+  tokensMatch,
+  writeRuntimeFile,
+} from "./gateway/index.js";
+export type {
+  ClientInfo,
+  ClientRole,
+  Gateway,
+  GatewayEvent,
+  GatewayOptions,
+  GatewayState,
+  RuntimeInfo,
+  TaskStepUpdateEvent,
+} from "./gateway/index.js";
+export {
+  ChainRunToolArgs,
+  createMcpServer,
+  startStdioMcpServer,
+} from "./mcp/index.js";
+export type {
+  ChainRunToolArgsType,
+  McpBridgeOptions,
+  McpToolResult,
+  StdioMcpHandle,
+  StdioMcpOptions,
+} from "./mcp/index.js";
