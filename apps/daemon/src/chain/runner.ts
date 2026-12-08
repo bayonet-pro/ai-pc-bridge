@@ -147,6 +147,7 @@ export async function runChain(
 ): Promise<ChainRunResult> {
   validateSteps(steps);
   const compact = options.compact ?? true;
+  const chainId = `chain-${randomUUID().slice(0, 8)}`;
   const chainStartedAt = Date.now();
   const bindings = new Map<string, unknown>();
   const results: ChainStepResult[] = [];
@@ -175,6 +176,9 @@ export async function runChain(
       const result = await executeTool(step.tool, resolvedArgs, {
         ...ctx,
         signal: options.signal ?? ctx.signal,
+        enforcement: ctx.enforcement
+          ? { ...ctx.enforcement, chainId, stepId: step.id, callId: `${chainId}:${step.id}` }
+          : undefined,
       });
       bindings.set(step.id, result);
       if (step.saveAs) {
@@ -212,6 +216,23 @@ export async function runChain(
         });
         continue;
       }
+      if (bridgeError.code === "TAKEN_OVER" || bridgeError.code === "EMERGENCY_STOP") {
+        cancelled = true;
+        results.push({
+          id: step.id,
+          tool: step.tool,
+          status: "cancelled",
+          durationMs,
+          summary:
+            bridgeError.code === "TAKEN_OVER"
+              ? "已由人工接管，串联中止"
+              : "全局急停，串联中止",
+          riskLevel: descriptor?.riskLevel,
+          artifactPaths: [],
+          error: { code: bridgeError.code, message: bridgeError.message },
+        });
+        continue;
+      }
       stopped = true;
       results.push({
         id: step.id,
@@ -227,7 +248,7 @@ export async function runChain(
   }
 
   return {
-    chainId: `chain-${randomUUID().slice(0, 8)}`,
+    chainId,
     ok: !stopped && !cancelled,
     compact,
     cancelled,

@@ -47,4 +47,29 @@ describe("SnapshotStore", () => {
     const store = new SnapshotStore(snapDir);
     await expect(store.backup(sourceDir)).rejects.toBeInstanceOf(BridgeError);
   });
+
+  it("清理策略只保留最近 N 份快照", async () => {
+    const pruneDir = path.join(base, "prune-snapshots");
+    const source = path.join(sourceDir, "prune.txt");
+    let tick = Date.parse("2026-01-01T00:00:00.000Z");
+    const store = new SnapshotStore(pruneDir, {
+      keep: 2,
+      now: () => new Date((tick += 1000)),
+    });
+    const snapshotPaths: string[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      await writeFile(source, `v${index}`, "utf8");
+      const record = await store.backup(source);
+      if (!record) {
+        throw new Error("预期应生成快照");
+      }
+      snapshotPaths.push(record.snapshotPath);
+    }
+    const remaining = (await readdir(pruneDir)).sort();
+    expect(remaining).toHaveLength(2);
+    const keptDirs = remaining.map((name) => path.join(pruneDir, name));
+    for (const snapshotPath of snapshotPaths.slice(-2)) {
+      expect(keptDirs).toContain(path.dirname(snapshotPath));
+    }
+  });
 });

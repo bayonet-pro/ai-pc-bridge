@@ -1,0 +1,181 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import type {
+  ApprovalActionType,
+  ApprovalRequest,
+  ApprovalScope,
+  RiskLevel,
+} from "@ai-pc-bridge/shared";
+
+export type ApprovalDecisionKind = "approve_once" | "deny" | "takeover";
+export type ApprovalDecider = "user" | "timeout" | "emergency_stop";
+
+export interface ApprovalOutcome {
+  approvalId: string;
+  decision: ApprovalDecisionKind;
+  decidedBy: ApprovalDecider;
+  reason?: string;
+}
+
+export interface ApprovalRequestInput {
+  callId: string;
+  stepId?: string;
+  tool: string;
+  actionType: ApprovalActionType;
+  summary: string;
+  impact: { scope: ApprovalScope; targets: string[]; detail?: string };
+  riskLevel: RiskLevel;
+  countdownSeconds?: number;
+}
+
+export interface ApprovalQueueOptions {
+  defaultCountdownSeconds?: number;
+  onPending?: (request: ApprovalRequest) => void;
+  onResolved?: (request: ApprovalRequest, outcome: ApprovalOutcome) => void;
+  now?: () => Date;
+}
+
+export interface ApprovalRequestOptions {
+  signal?: AbortSignal;
+}
+
+interface PendingEntry {
+  request: ApprovalRequest;
+  resolve: (outcome: ApprovalOutcome) => void;
+  timer: NodeJS.Timeout;
+  detachAbort?: () => void;
+}
+
+const DEFAULT_COUNTDOWN_SECONDS = 60;
+
+export class ApprovalQueue {
+  private readonly entries = new Map<string, PendingEntry>();
+  private readonly events = new EventEmitter();
+  private readonly defaultCountdownSeconds: number;
+  private readonly onPending?: (request: ApprovalRequest) => void;
+  private readonly onResolved?: (request: ApprovalRequest, outcome: ApprovalOutcome) => void;
+  private readonly now: () => Date;
+
+  constructor(options: ApprovalQueueOptions = {}) {
+    const countdown = options.defaultCountdownSeconds ?? DEFAULT_COUNTDOWN_SECONDS;
+    this.defaultCountdownSeconds =
+      Number.isInteger(countdown) && countdown > 0 ? countdown : DEFAULT_COUNTDOWN_SECONDS;
+    this.onPending = options.onPending;
+    this.onResolved = options.onResolved;
+    this.now = options.now ?? (() => new Date());
+    this.events.setMaxListeners(50);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  pending(): ApprovalRequest[] {
+    return [...this.entries.values()].map((entry) => entry.request);
+  }
+
+  find(approvalId: string): ApprovalRequest | undefined {
+    return this.entries.get(approvalId)?.request;
+  }
+
+  on(event: "pending" | "resolved", listener: (...args: unknown[]) => void): this {
+    this.events.on(event, listener);
+    return this;
+  }
+
+  request(
+    input: ApprovalRequestInput,
+    options: ApprovalRequestOptions = {},
+  ): Promise<ApprovalOutcome> {
+    if (options.signal?.aborted) {
+      return Promise.resolve({
+        approvalId: "none",
+        decision: "deny",
+        decidedBy: "timeout",
+        reason: "任务已中断，未进入审批",
+      });
+    }
+    const countdown =
+      input.countdownSeconds !== undefined &&
+      Number.isInteger(input.countdownSeconds) &&
+      input.countdownSeconds > 0
+        ? input.countdownSeconds
+        : this.defaultCountdownSeconds;
+    const request: ApprovalRequest = {
+      id: `apr-${randomUUID().slice(0, 8)}`,
+      callId: input.callId,
+      stepId: input.stepId,
+      actionType: input.actionType,
+      tool: input.tool,
+      summary: input.summary,
+      impact: input.impact,
+      riskLevel: input.riskLevel,
+      countdownSeconds: countdown,
+      createdAt: this.now(),
+    };
+
+    return new Promise<ApprovalOutcome>((resolve) => {
+      const timer = setTimeout(() => {
+        this.settle(request.id, "deny", "timeout", `审批超时（${countdown}s）未响应`);
+      }, countdown * 1000);
+      timer.unref();
+
+      const onAbort = (): void => {
+        this.settle(request.id, "deny", "timeout", "任务已中断，审批自动拒绝");
+      };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+
+      this.entries.set(request.id, {
+        request,
+        resolve,
+        timer,
+        detachAbort: () => options.signal?.removeEventListener("abort", onAbort),
+      });
+      this.onPending?.(request);
+      this.events.emit("pending", request);
+    });
+  }
+
+  resolve(
+    approvalId: string,
+    decision: ApprovalDecisionKind,
+    decidedBy: ApprovalDecider = "user",
+    reason?: string,
+  ): boolean {
+    return this.settle(approvalId, decision, decidedBy, reason);
+  }
+
+  rejectAll(
+    decidedBy: ApprovalDecider = "emergency_stop",
+    reason = "所有挂起审批已自动拒绝",
+  ): number {
+    const ids = [...this.entries.keys()];
+    let rejected = 0;
+    for (const id of ids) {
+      if (this.settle(id, "deny", decidedBy, reason)) {
+        rejected += 1;
+      }
+    }
+    return rejected;
+  }
+
+  private settle(
+    approvalId: string,
+    decision: ApprovalDecisionKind,
+    decidedBy: ApprovalDecider,
+    reason?: string,
+  ): boolean {
+    const entry = this.entries.get(approvalId);
+    if (!entry) {
+      return false;
+    }
+    this.entries.delete(approvalId);
+    clearTimeout(entry.timer);
+    entry.detachAbort?.();
+    const outcome: ApprovalOutcome = { approvalId, decision, decidedBy, reason };
+    entry.resolve(outcome);
+    this.onResolved?.(entry.request, outcome);
+    this.events.emit("resolved", entry.request, outcome);
+    return true;
+  }
+}

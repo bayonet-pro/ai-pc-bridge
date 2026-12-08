@@ -3,7 +3,7 @@ export type { BridgeErrorCode } from "./errors.js";
 export { PathGuard, defaultDeniedPaths } from "./fs/path-guard.js";
 export type { PathGuardOptions } from "./fs/path-guard.js";
 export { SnapshotStore } from "./storage/snapshots.js";
-export type { SnapshotRecord } from "./storage/snapshots.js";
+export type { SnapshotRecord, SnapshotStoreOptions } from "./storage/snapshots.js";
 export {
   MAX_CHAIN_STEPS,
   resolveTemplates,
@@ -27,5 +27,29 @@ export {
   listTools,
 } from "./tools/index.js";
 export type { ToolDescriptor } from "./tools/index.js";
-export type { ToolContext, ToolSuccess } from "./tools/types.js";
+export type { ToolContext, ToolEnforcement, ToolSuccess } from "./tools/types.js";
+export { AuditLogger, redactSecrets } from "./audit/logger.js";
+export type { AuditEvent, AuditEventType, AuditLoggerOptions } from "./audit/logger.js";
+export {
+  ApprovalQueue,
+  EmergencyController,
+  PolicyEngine,
+  RED_LINE_TAGS,
+  createSafetyRuntime,
+} from "./policy/index.js";
+export type {
+  ApprovalDecisionKind,
+  ApprovalDecider,
+  ApprovalOutcome,
+  ApprovalQueueOptions,
+  ApprovalRequestInput,
+  EmergencyControllerOptions,
+  PolicyApprovalSpec,
+  PolicyEngineOptions,
+  PolicyEvaluationInput,
+  PolicyVerdict,
+  SafetyRuntime,
+  SafetyRuntimeOptions,
+  ToolPolicyInfo,
+} from "./policy/index.js";
 export type { ToolArtifact, RiskLevel } from "@ai-pc-bridge/shared";

@@ -1,11 +1,26 @@
 import type { ToolArtifact } from "@ai-pc-bridge/shared";
+import type { AuditLogger } from "../audit/logger.js";
 import type { PathGuard } from "../fs/path-guard.js";
+import type { ApprovalQueue } from "../policy/approval-queue.js";
+import type { EmergencyController } from "../policy/emergency.js";
+import type { PolicyEngine } from "../policy/engine.js";
 import type { SnapshotStore } from "../storage/snapshots.js";
+
+export interface ToolEnforcement {
+  policy: PolicyEngine;
+  approvals: ApprovalQueue;
+  emergency?: EmergencyController;
+  audit?: AuditLogger;
+  callId?: string;
+  chainId?: string;
+  stepId?: string;
+}
 
 export interface ToolContext {
   guard: PathGuard;
   snapshots: SnapshotStore;
   signal?: AbortSignal;
+  enforcement?: ToolEnforcement;
 }
 
 export interface ToolSuccess {

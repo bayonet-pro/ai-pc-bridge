@@ -1,0 +1,283 @@
+import { lstat } from "node:fs/promises";
+import type {
+  ApprovalActionType,
+  ApprovalScope,
+  PermissionMode,
+  RiskLevel,
+} from "@ai-pc-bridge/shared";
+import { BridgeError } from "../errors.js";
+import type { PathGuard } from "../fs/path-guard.js";
+import { assessCommandRisk } from "../shell/risk.js";
+
+export const RED_LINE_TAGS = ["payment", "password", "captcha", "external_send"] as const;
+export type RedLineTag = (typeof RED_LINE_TAGS)[number];
+
+const RED_LINE_ACTION_TYPES: readonly ApprovalActionType[] = ["web.payment", "external.message"];
+const ASSIST_APPROVAL_ACTION_TYPES: readonly ApprovalActionType[] = [
+  "web.submit",
+  "web.payment",
+  "external.message",
+  "desktop.input",
+  "credential.access",
+];
+
+const RISK_ORDER: Record<RiskLevel, number> = { low: 0, medium: 1, high: 2, critical: 3 };
+
+function maxRisk(a: RiskLevel, b: RiskLevel): RiskLevel {
+  return RISK_ORDER[a] >= RISK_ORDER[b] ? a : b;
+}
+
+export interface ToolPolicyInfo {
+  name: string;
+  riskLevel: RiskLevel;
+  readOnly?: boolean;
+  actionType?: ApprovalActionType;
+  tags?: readonly string[];
+}
+
+export interface PolicyEvaluationInput {
+  tool: string;
+  descriptor: ToolPolicyInfo;
+  args: Record<string, unknown>;
+  guard?: PathGuard;
+}
+
+export interface PolicyApprovalSpec {
+  actionType: ApprovalActionType;
+  summary: string;
+  impact: { scope: ApprovalScope; targets: string[]; detail?: string };
+  riskLevel: RiskLevel;
+}
+
+export interface PolicyVerdict {
+  action: "allow" | "deny" | "approval";
+  reason: string;
+  mode: PermissionMode;
+  riskLevel: RiskLevel;
+  highRisk: boolean;
+  tags: string[];
+  approval?: PolicyApprovalSpec;
+}
+
+export interface PolicyEngineOptions {
+  mode?: PermissionMode;
+}
+
+const MODES: readonly PermissionMode[] = ["readonly", "assist", "auto"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function truncate(text: string, limit: number): string {
+  return text.length <= limit ? text : `${text.slice(0, limit)}…`;
+}
+
+export class PolicyEngine {
+  private currentMode: PermissionMode;
+
+  constructor(options: PolicyEngineOptions = {}) {
+    this.currentMode = options.mode ?? "readonly";
+    if (!MODES.includes(this.currentMode)) {
+      throw new BridgeError("INVALID_ARGUMENT", `无效权限档位: ${String(this.currentMode)}`);
+    }
+  }
+
+  get mode(): PermissionMode {
+    return this.currentMode;
+  }
+
+  setMode(mode: PermissionMode): void {
+    if (!MODES.includes(mode)) {
+      throw new BridgeError("INVALID_ARGUMENT", `无效权限档位: ${String(mode)}`);
+    }
+    this.currentMode = mode;
+  }
+
+  async evaluate(input: PolicyEvaluationInput): Promise<PolicyVerdict> {
+    const mode = this.currentMode;
+    const { descriptor, args } = input;
+    const tags = [...(descriptor.tags ?? [])];
+    let riskLevel = descriptor.riskLevel;
+    let highRisk = false;
+    let commandDetail = "";
+
+    if (descriptor.name === "shell_run" && typeof args.command === "string") {
+      const commandRisk = assessCommandRisk(args.command);
+      riskLevel = maxRisk(riskLevel, commandRisk.riskLevel);
+      if (commandRisk.highRisk) {
+        highRisk = true;
+        if (!tags.includes("destructive")) {
+          tags.push("destructive");
+        }
+        commandDetail = commandRisk.matches
+          .slice(0, 3)
+          .map((match) => `${match.id}（${match.description}）`)
+          .join("；");
+      }
+    }
+
+    const redLineTags = tags.filter((tag): tag is RedLineTag =>
+      (RED_LINE_TAGS as readonly string[]).includes(tag),
+    );
+    const redLineAction =
+      descriptor.actionType !== undefined && RED_LINE_ACTION_TYPES.includes(descriptor.actionType);
+    const redLine = redLineTags.length > 0 || redLineAction;
+
+    const overwrite = await this.detectOverwrite(descriptor, args, input.guard);
+    const base = { mode, riskLevel, highRisk, tags };
+
+    if (mode === "readonly") {
+      if (descriptor.readOnly) {
+        return { ...base, action: "allow", reason: `只看模式放行只读工具 ${descriptor.name}` };
+      }
+      return {
+        ...base,
+        action: "deny",
+        reason: `只看模式仅允许只读工具，已拒绝 ${descriptor.name}`,
+      };
+    }
+
+    if (mode === "assist") {
+      if (descriptor.readOnly) {
+        return { ...base, action: "allow", reason: `帮我干活模式放行只读工具 ${descriptor.name}` };
+      }
+      if (redLine) {
+        return {
+          ...base,
+          action: "approval",
+          reason: `红线操作（${redLineTags.join(", ") || descriptor.actionType}）必须人工审批`,
+          approval: this.buildApproval(
+            descriptor,
+            args,
+            riskLevel,
+            overwrite,
+            `红线操作：${redLineTags.join(", ") || descriptor.actionType}`,
+          ),
+        };
+      }
+      if (descriptor.name === "shell_run") {
+        return {
+          ...base,
+          action: "approval",
+          reason: "终端命令在帮我干活模式下必须人工审批",
+          approval: this.buildApproval(
+            descriptor,
+            args,
+            riskLevel,
+            overwrite,
+            "终端命令需人工审批",
+            commandDetail,
+          ),
+        };
+      }
+      if (overwrite) {
+        return {
+          ...base,
+          action: "approval",
+          reason: "覆盖已有文件必须人工审批",
+          approval: this.buildApproval(
+            descriptor,
+            args,
+            riskLevel,
+            overwrite,
+            "将覆盖已有文件",
+          ),
+        };
+      }
+      if (
+        descriptor.actionType !== undefined &&
+        ASSIST_APPROVAL_ACTION_TYPES.includes(descriptor.actionType)
+      ) {
+        return {
+          ...base,
+          action: "approval",
+          reason: `${descriptor.actionType} 类操作必须人工审批`,
+          approval: this.buildApproval(
+            descriptor,
+            args,
+            riskLevel,
+            overwrite,
+            `${descriptor.name} 需要人工确认`,
+          ),
+        };
+      }
+      return { ...base, action: "allow", reason: `帮我干活模式放行常规操作 ${descriptor.name}` };
+    }
+
+    if (redLine || highRisk) {
+      const reason = highRisk
+        ? `高危命令/操作触发红线（风险等级 ${riskLevel}），完全放手模式下仍强制审批`
+        : `红线操作（${redLineTags.join(", ") || descriptor.actionType}）强制审批`;
+      return {
+        ...base,
+        action: "approval",
+        reason,
+        approval: this.buildApproval(descriptor, args, riskLevel, overwrite, reason, commandDetail),
+      };
+    }
+
+    return { ...base, action: "allow", reason: `完全放手模式放行常规操作 ${descriptor.name}` };
+  }
+
+  private async detectOverwrite(
+    descriptor: ToolPolicyInfo,
+    args: Record<string, unknown>,
+    guard?: PathGuard,
+  ): Promise<boolean> {
+    const applies = descriptor.actionType === "fs.overwrite" || descriptor.actionType === "office.write";
+    if (!applies || !guard || typeof args.path !== "string" || args.path.trim() === "") {
+      return false;
+    }
+    try {
+      const resolved = await guard.resolveForWrite(args.path);
+      const stats = await lstat(resolved);
+      return stats.isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  private buildApproval(
+    descriptor: ToolPolicyInfo,
+    args: Record<string, unknown>,
+    riskLevel: RiskLevel,
+    overwrite: boolean,
+    reason: string,
+    extraDetail?: string,
+  ): PolicyApprovalSpec {
+    const actionType = descriptor.actionType ?? "credential.access";
+    const targets: string[] = [];
+    let scope: ApprovalScope = "system";
+    let summary = `${descriptor.name} 操作`;
+
+    if (descriptor.name === "shell_run" && typeof args.command === "string") {
+      scope = "command";
+      targets.push(typeof args.cwd === "string" ? args.cwd : "默认授权目录");
+      summary = `执行终端命令: ${truncate(args.command, 200)}`;
+    } else if (typeof args.path === "string") {
+      scope = "file";
+      targets.push(args.path);
+      const suffix = overwrite ? "（覆盖已有文件）" : "";
+      summary =
+        descriptor.actionType === "office.write"
+          ? `写入 Excel ${truncate(args.path, 200)}${suffix}`
+          : `写入文件 ${truncate(args.path, 200)}${suffix}`;
+    } else {
+      targets.push(descriptor.name);
+    }
+
+    const detailParts = [reason];
+    if (extraDetail) {
+      detailParts.push(`命中规则: ${extraDetail}`);
+    }
+    return {
+      actionType,
+      summary,
+      impact: { scope, targets, detail: detailParts.join("；") },
+      riskLevel,
+    };
+  }
+}
+
+export { isRecord };

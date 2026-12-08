@@ -11,7 +11,9 @@ export type BridgeErrorCode =
   | "UNKNOWN_TOOL"
   | "IO_ERROR"
   | "ABORTED"
-  | "PERMISSION_DENIED";
+  | "PERMISSION_DENIED"
+  | "TAKEN_OVER"
+  | "EMERGENCY_STOP";
 
 export class BridgeError extends Error {
   readonly code: BridgeErrorCode;
