@@ -1,0 +1,442 @@
+import type { PermissionMode } from "@ai-pc-bridge/shared";
+import { DEFAULT_MAX_ROUNDS, RelayController } from "../core/relay.js";
+import type { ParsedCall } from "../protocol/call-block.js";
+import { buildProtocolPrompt } from "../protocol/prompt.js";
+import type { ToolHint } from "../protocol/prompt.js";
+import type { ExecuteResult } from "../protocol/result.js";
+import { RelayStateStore } from "../protocol/state.js";
+import type {
+  BridgeStatus,
+  ExtensionRequest,
+  ExtensionResponse,
+  HandleMessageResponse,
+  StatusChangedBroadcast,
+  TestConnectionResponse,
+} from "../shared/messages.js";
+import {
+  MAX_PORT,
+  MIN_PORT,
+  createChromeStorage,
+  loadConfig,
+  loadUiState,
+  normalizeConfig,
+  saveConfig,
+  saveUiState,
+} from "../shared/storage.js";
+import type { BridgeConfig } from "../shared/storage.js";
+import { GatewayClient, GatewayRpcError } from "./gateway-client.js";
+import type { ConnectionStatus } from "./gateway-client.js";
+
+const KEEPALIVE_ALARM = "pc-bridge:keepalive";
+
+interface GatewaySnapshot {
+  mode: PermissionMode | null;
+  emergency: boolean;
+  tools: ToolHint[];
+  whitelist: string[];
+}
+
+const storage = createChromeStorage(chrome.storage.local);
+const relayStore = new RelayStateStore(storage);
+const relay = new RelayController({ store: relayStore, execute: executeTool });
+
+let config: BridgeConfig | null = null;
+let client: GatewayClient | null = null;
+let enabled = false;
+const snapshot: GatewaySnapshot = { mode: null, emergency: false, tools: [], whitelist: [] };
+let ready: Promise<void> | null = null;
+
+function isMode(value: unknown): value is PermissionMode {
+  return value === "readonly" || value === "assist" || value === "auto";
+}
+
+function errorCode(error: unknown): string {
+  return error instanceof GatewayRpcError ? error.code : "IO_ERROR";
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function applyState(state: unknown): void {
+  if (typeof state !== "object" || state === null) {
+    return;
+  }
+  const record = state as Record<string, unknown>;
+  if (isMode(record.mode)) {
+    snapshot.mode = record.mode;
+  }
+  const emergency = record.emergency as { triggered?: unknown } | undefined;
+  if (typeof emergency?.triggered === "boolean") {
+    snapshot.emergency = emergency.triggered;
+  }
+  if (Array.isArray(record.whitelist)) {
+    snapshot.whitelist = record.whitelist.filter((item): item is string => typeof item === "string");
+  }
+  if (Array.isArray(record.tools)) {
+    snapshot.tools = record.tools
+      .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+      .filter((item) => typeof item.name === "string")
+      .map((item) => ({
+        name: item.name as string,
+        riskLevel: typeof item.riskLevel === "string" ? item.riskLevel : undefined,
+        readOnly: item.readOnly === true,
+      }));
+  }
+}
+
+function applyEvent(event: unknown): void {
+  if (typeof event !== "object" || event === null) {
+    return;
+  }
+  const record = event as Record<string, unknown>;
+  switch (record.type) {
+    case "permission_changed": {
+      if (isMode(record.mode)) {
+        snapshot.mode = record.mode;
+        void broadcastStatus();
+      }
+      return;
+    }
+    case "emergency_state_changed": {
+      if (typeof record.triggered === "boolean") {
+        snapshot.emergency = record.triggered;
+        void broadcastStatus();
+      }
+      return;
+    }
+    case "whitelist_changed": {
+      if (Array.isArray(record.paths)) {
+        snapshot.whitelist = record.paths.filter((item): item is string => typeof item === "string");
+        void broadcastStatus();
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function handleConnectionStatus(_status: ConnectionStatus): void {
+  void broadcastStatus();
+}
+
+async function handleReverseRequest(method: string): Promise<unknown> {
+  if (method === "ping" || method === "web.ping") {
+    return { ok: true, from: "extension", at: new Date().toISOString() };
+  }
+  throw new Error(`扩展未实现方法: ${method}`);
+}
+
+function ensureClient(): GatewayClient {
+  if (client !== null) {
+    return client;
+  }
+  const active = config;
+  if (active === null) {
+    throw new Error("尚未配对：请先在扩展弹窗中填写本地网关端口与 Token");
+  }
+  client = new GatewayClient({
+    port: active.port,
+    token: active.token,
+    name: "ai-pc-bridge-extension",
+    onStatus: handleConnectionStatus,
+    onWelcome: (state) => {
+      applyState(state);
+      void broadcastStatus();
+    },
+    onEvent: applyEvent,
+    onRequest: handleReverseRequest,
+  });
+  return client;
+}
+
+function buildStatus(): BridgeStatus {
+  const status = client?.getStatus();
+  return {
+    paired: config !== null,
+    port: config?.port ?? null,
+    connected: client?.isConnected() ?? false,
+    connecting: status?.state === "connecting" || status?.state === "reconnecting",
+    mode: snapshot.mode,
+    emergency: snapshot.emergency,
+    enabled,
+    paused: relayStore.paused,
+    maxRounds: DEFAULT_MAX_ROUNDS,
+    tools: snapshot.tools,
+    whitelist: snapshot.whitelist,
+    lastError: status?.lastError,
+  };
+}
+
+async function broadcastStatus(): Promise<void> {
+  const message: StatusChangedBroadcast = { type: "bridge:status-changed", status: buildStatus() };
+  try {
+    await chrome.runtime.sendMessage(message);
+  } catch {
+    // 弹窗未打开时忽略
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(
+      tabs.map(async (tab) => {
+        if (tab.id === undefined) {
+          return;
+        }
+        try {
+          await chrome.tabs.sendMessage(tab.id, message);
+        } catch {
+          // 该标签页没有内容脚本
+        }
+      }),
+    );
+  } catch {
+    // 标签页查询失败不影响主流程
+  }
+}
+
+function toExecuteResult(payload: unknown): ExecuteResult {
+  const record = (typeof payload === "object" && payload !== null ? payload : {}) as {
+    result?: unknown;
+  };
+  const result = record.result;
+  if (typeof result !== "object" || result === null) {
+    return { ok: false, error: { code: "BAD_RESPONSE", message: "网关返回格式异常" } };
+  }
+  const entry = result as {
+    ok?: unknown;
+    summary?: unknown;
+    data?: unknown;
+    artifacts?: unknown;
+    truncated?: unknown;
+  };
+  if (entry.ok !== true) {
+    return { ok: false, error: { code: "BAD_RESPONSE", message: "工具未返回成功结果" } };
+  }
+  const artifacts = Array.isArray(entry.artifacts)
+    ? entry.artifacts
+        .map((item) => {
+          const path = (item as { path?: unknown } | null)?.path;
+          return typeof path === "string" ? path : "";
+        })
+        .filter((path) => path !== "")
+    : undefined;
+  return {
+    ok: true,
+    summary: typeof entry.summary === "string" ? entry.summary : "",
+    data: entry.data,
+    artifacts,
+    truncated: entry.truncated === true,
+  };
+}
+
+async function executeTool(call: ParsedCall): Promise<ExecuteResult> {
+  try {
+    const active = ensureClient();
+    await active.ensureConnected(3_000);
+    const payload = await active.request<unknown>("tool.call", {
+      tool: call.tool,
+      args: call.args,
+    });
+    return toExecuteResult(payload);
+  } catch (error) {
+    return { ok: false, error: { code: errorCode(error), message: errorMessage(error) } };
+  }
+}
+
+async function testConnection(port: number, token: string): Promise<TestConnectionResponse> {
+  if (!Number.isInteger(port) || port < MIN_PORT || port > MAX_PORT) {
+    return { ok: false, error: `端口需为 ${MIN_PORT}-${MAX_PORT} 的整数` };
+  }
+  const trimmed = token.trim();
+  if (trimmed === "") {
+    return { ok: false, error: "Token 不能为空" };
+  }
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/state`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${trimmed}` },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        return { ok: false, error: "Token 不正确（401）" };
+      }
+      if (response.status === 403) {
+        return { ok: false, error: "来源被网关拒绝（403）" };
+      }
+      return { ok: false, error: `网关返回 HTTP ${response.status}` };
+    }
+    applyState(await response.json());
+    void broadcastStatus();
+    return {
+      ok: true,
+      mode: snapshot.mode ?? undefined,
+      toolCount: snapshot.tools.length,
+      whitelistCount: snapshot.whitelist.length,
+    };
+  } catch (error) {
+    return { ok: false, error: `无法连接本地网关：${errorMessage(error)}` };
+  }
+}
+
+function emptyOutcome(error: string, conversation: string): HandleMessageResponse {
+  return {
+    ok: false,
+    executed: [],
+    skipped: [],
+    roundsUsed: relayStore.getRounds(conversation),
+    limitReached: false,
+    error,
+  };
+}
+
+async function handleRequest(message: ExtensionRequest): Promise<ExtensionResponse> {
+  await ensureReady();
+  switch (message.type) {
+    case "bridge:status":
+    case "popup:get-status":
+      return buildStatus();
+    case "bridge:set-enabled": {
+      enabled = message.enabled === true;
+      await saveUiState(storage, { enabled });
+      void broadcastStatus();
+      return buildStatus();
+    }
+    case "bridge:set-paused": {
+      await relay.setPaused(message.paused === true);
+      void broadcastStatus();
+      return buildStatus();
+    }
+    case "bridge:handle-message": {
+      const conversation = typeof message.conversation === "string" ? message.conversation : "";
+      const text = typeof message.text === "string" ? message.text : "";
+      if (config === null) {
+        return emptyOutcome("尚未配对：请先在扩展弹窗中填写本地网关端口与 Token", conversation);
+      }
+      if (!enabled) {
+        return emptyOutcome("本机桥梁未启用", conversation);
+      }
+      try {
+        await ensureClient().ensureConnected(3_000);
+      } catch (error) {
+        return emptyOutcome(`本地网关未连接：${errorMessage(error)}`, conversation);
+      }
+      const outcome = await relay.handleMessage(conversation, text);
+      return {
+        ok: true,
+        executed: outcome.executed,
+        skipped: outcome.skipped,
+        roundsUsed: outcome.roundsUsed,
+        limitReached: outcome.limitReached,
+      };
+    }
+    case "bridge:reset-rounds": {
+      if (typeof message.conversation === "string" && message.conversation !== "") {
+        await relay.resetRounds(message.conversation);
+      }
+      return { ok: true };
+    }
+    case "bridge:prompt": {
+      if (snapshot.tools.length === 0) {
+        return { ok: false, prompt: "", error: "尚未获取到工具列表，请先连接桌面端" };
+      }
+      return { ok: true, prompt: buildProtocolPrompt(snapshot.tools) };
+    }
+    case "bridge:emergency-stop": {
+      try {
+        const active = ensureClient();
+        await active.ensureConnected(3_000);
+        await active.request("emergency.stop", { reason: "浏览器扩展急停" });
+        snapshot.emergency = true;
+        void broadcastStatus();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: errorMessage(error) };
+      }
+    }
+    case "popup:save-config": {
+      const port = Number(message.port);
+      const provided = typeof message.token === "string" ? message.token.trim() : "";
+      const token = provided !== "" ? provided : (config?.token ?? "");
+      const next = normalizeConfig({ port, token });
+      if (next === null) {
+        return { ok: false, error: `端口需为 ${MIN_PORT}-${MAX_PORT} 的整数，且 Token 不能为空` };
+      }
+      config = next;
+      await saveConfig(storage, next);
+      const active = ensureClient();
+      active.updateConfig(next);
+      active.start();
+      void broadcastStatus();
+      return buildStatus();
+    }
+    case "popup:test-connection":
+      return testConnection(Number(message.port), String(message.token ?? ""));
+    case "popup:clear-ledger": {
+      await relayStore.clear();
+      return { ok: true };
+    }
+    default:
+      return { ok: false, error: "未知消息类型" };
+  }
+}
+
+function isExtensionRequest(value: unknown): value is ExtensionRequest {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { type?: unknown }).type === "string" &&
+    (value as { type: string }).type !== "bridge:status-changed"
+  );
+}
+
+async function init(): Promise<void> {
+  await relayStore.load();
+  config = await loadConfig(storage);
+  enabled = (await loadUiState(storage)).enabled;
+  if (config !== null) {
+    ensureClient().start();
+  }
+}
+
+function ensureReady(): Promise<void> {
+  ready ??= init();
+  return ready;
+}
+
+chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+  if (!isExtensionRequest(message)) {
+    return false;
+  }
+  void handleRequest(message)
+    .then((response) => {
+      sendResponse(response);
+    })
+    .catch((error: unknown) => {
+      sendResponse({ ok: false, error: errorMessage(error) });
+    });
+  return true;
+});
+
+chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== KEEPALIVE_ALARM) {
+    return;
+  }
+  void ensureReady().then(() => {
+    if (config !== null) {
+      ensureClient().start();
+    }
+  });
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  void ensureReady();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void ensureReady();
+});
+
+void ensureReady();

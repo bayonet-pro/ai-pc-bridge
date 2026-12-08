@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>AI PC Bridge 配对</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 14px;
+        width: 300px;
+        font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #e8eaed;
+        background: #1f2329;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 15px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 10px;
+      }
+      label {
+        color: #aab1bb;
+        font-size: 12px;
+      }
+      input {
+        font: inherit;
+        color: inherit;
+        background: #171a1f;
+        border: 1px solid #3a3f47;
+        border-radius: 6px;
+        padding: 6px 8px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      button {
+        flex: 1;
+        font: inherit;
+        color: inherit;
+        background: #323842;
+        border: 1px solid #454c57;
+        border-radius: 6px;
+        padding: 6px 8px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #3b424d;
+      }
+      .status {
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: #262b33;
+        margin-bottom: 6px;
+      }
+      .status.connected {
+        background: #1f3a30;
+        color: #7ee2b8;
+      }
+      .status.warn {
+        background: #4a3d24;
+        color: #f5d08a;
+      }
+      .status.error {
+        background: #4a2626;
+        color: #ff9b9b;
+      }
+      .detail {
+        color: #aab1bb;
+        font-size: 12px;
+        margin-bottom: 10px;
+      }
+      .message {
+        min-height: 18px;
+        font-size: 12px;
+        color: #aab1bb;
+      }
+      .message.error {
+        color: #ff9b9b;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>AI PC Bridge 配对</h1>
+    <div class="field">
+      <label for="port">本地网关端口</label>
+      <input id="port" type="number" min="1" max="65535" placeholder="例如 39217" />
+    </div>
+    <div class="field">
+      <label for="token">访问 Token（桌面端复制）</label>
+      <input id="token" type="password" placeholder="已保存，留空则保持不变" />
+    </div>
+    <div class="row">
+      <button id="save" type="button">保存并连接</button>
+      <button id="test" type="button">测试连接</button>
+    </div>
+    <div id="status" class="status">读取中…</div>
+    <div id="detail" class="detail"></div>
+    <div class="row">
+      <button id="clear" type="button">清空指令去重记录</button>
+    </div>
+    <div id="message" class="message"></div>
+    <script src="index.js"></script>
+  </body>
+</html>

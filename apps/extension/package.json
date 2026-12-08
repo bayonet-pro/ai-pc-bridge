@@ -4,10 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json"
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "mock": "node scripts/mock-server.mjs",
+    "e2e": "node scripts/e2e-mock.mjs"
   },
   "dependencies": {
     "@ai-pc-bridge/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.0.0",
+    "ws": "^8.23.1"
   }
 }

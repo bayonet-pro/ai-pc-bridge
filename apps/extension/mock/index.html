@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN" data-pc-bridge-mock="true">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock 网页 AI · AI PC Bridge 验收</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        margin: 0;
+        font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        color: #1c1f23;
+        background: #f5f6f8;
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+      header {
+        padding: 16px 20px;
+        background: #ffffff;
+        border-bottom: 1px solid #e3e6ea;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 16px;
+      }
+      header p {
+        margin: 2px 0;
+        font-size: 12px;
+        color: #6b7280;
+      }
+      main {
+        flex: 1;
+        overflow-y: auto;
+        padding: 16px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .message {
+        max-width: 720px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #ffffff;
+        border: 1px solid #e3e6ea;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .message.user {
+        align-self: flex-end;
+        background: #e8f0fe;
+        border-color: #c9dbfa;
+      }
+      .message .body pre {
+        margin: 8px 0 0;
+        padding: 10px;
+        background: #1f2329;
+        color: #e8eaed;
+        border-radius: 6px;
+        overflow-x: auto;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+      }
+      #mock-stop {
+        margin-top: 8px;
+        font: inherit;
+        font-size: 12px;
+        padding: 3px 10px;
+        border: 1px solid #d0d4da;
+        border-radius: 6px;
+        background: #fff;
+        cursor: pointer;
+      }
+      footer {
+        display: flex;
+        gap: 8px;
+        padding: 12px 20px;
+        background: #ffffff;
+        border-top: 1px solid #e3e6ea;
+      }
+      textarea {
+        flex: 1;
+        font: inherit;
+        font-size: 14px;
+        padding: 8px 10px;
+        border: 1px solid #d0d4da;
+        border-radius: 8px;
+        resize: vertical;
+      }
+      #mock-send {
+        font: inherit;
+        padding: 0 20px;
+        border: none;
+        border-radius: 8px;
+        background: #2f6fed;
+        color: #ffffff;
+        cursor: pointer;
+      }
+      #mock-send:hover {
+        background: #275fd0;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Mock 网页 AI</h1>
+      <p>本地验收页：网页指令 → 扩展解析 → 本机 daemon → 结果回填并渲染折叠卡片。</p>
+      <p id="hint"></p>
+    </header>
+    <main id="messages"></main>
+    <footer>
+      <textarea
+        id="mock-input"
+        rows="3"
+        placeholder="例如：帮我看看授权目录下有哪些文件并统计数量"
+      ></textarea>
+      <button id="mock-send" type="button">发送</button>
+    </footer>
+    <script>
+      window.__MOCK_WORKDIR__ = __MOCK_WORKDIR_JSON__;
+    </script>
+    <script src="/mock-ai.js"></script>
+  </body>
+</html>
