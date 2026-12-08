@@ -1,0 +1,53 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ConfigStore, DEFAULT_CONFIG, normalizeConfig } from "./config-store.js";
+
+const dirs: string[] = [];
+
+const makeStore = async (): Promise<ConfigStore> => {
+  const dir = await mkdtemp(path.join(tmpdir(), "desktop-config-"));
+  dirs.push(dir);
+  return new ConfigStore(path.join(dir, "desktop-config.json"));
+};
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+describe("DesktopConfig", () => {
+  it("配置文件不存在时返回默认值", async () => {
+    const store = await makeStore();
+    const config = await store.load();
+    expect(config).toEqual(DEFAULT_CONFIG);
+  });
+
+  it("持久化后再次启动可恢复白名单与权限档位", async () => {
+    const store = await makeStore();
+    await store.save({ mode: "auto", whitelist: ["D:\\work"], emergencyAccelerator: "CommandOrControl+Shift+X" });
+
+    const reopened = new ConfigStore(store.path);
+    const restored = await reopened.load();
+    expect(restored.mode).toBe("auto");
+    expect(restored.whitelist).toEqual(["D:\\work"]);
+  });
+
+  it("写入内容为可读 JSON", async () => {
+    const store = await makeStore();
+    await store.update({ mode: "readonly" });
+    const raw = JSON.parse(await readFile(store.path, "utf8")) as { mode: string };
+    expect(raw.mode).toBe("readonly");
+  });
+
+  it("非法字段与保留快捷键会被纠正", () => {
+    const config = normalizeConfig({
+      mode: "superuser",
+      whitelist: ["D:\\a", "D:\\a", "  ", 42],
+      emergencyAccelerator: "Ctrl+Shift+Esc",
+    });
+    expect(config.mode).toBe(DEFAULT_CONFIG.mode);
+    expect(config.whitelist).toEqual(["D:\\a"]);
+    expect(config.emergencyAccelerator).toBe("CommandOrControl+Shift+X");
+  });
+});

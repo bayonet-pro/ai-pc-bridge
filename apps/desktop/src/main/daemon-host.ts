@@ -1,0 +1,127 @@
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import path from "node:path";
+import type { PermissionMode } from "@ai-pc-bridge/shared";
+
+export function defaultRuntimeFilePath(): string {
+  return (
+    process.env.AI_PC_BRIDGE_RUNTIME_FILE ??
+    path.join(homedir(), ".ai-pc-bridge", "runtime.json")
+  );
+}
+
+export interface DaemonRuntimeInfo {
+  host: string;
+  port: number;
+  token: string;
+  pid: number;
+  startedAt: string;
+  version: string;
+}
+
+export interface DaemonHostOptions {
+  whitelist: string[];
+  mode: PermissionMode;
+  runtimeFile: string;
+  onLog?: (line: string) => void;
+  onExit?: (code: number | null) => void;
+}
+
+const START_TIMEOUT_MS = 20_000;
+const POLL_INTERVAL_MS = 150;
+
+export function resolveDaemonCli(): string {
+  const require = createRequire(import.meta.url);
+  const packageJson = require.resolve("@ai-pc-bridge/daemon/package.json");
+  return path.join(path.dirname(packageJson), "dist", "cli", "gateway.js");
+}
+
+async function readRuntimeInfo(filePath: string): Promise<DaemonRuntimeInfo | null> {
+  try {
+    const content = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(content) as DaemonRuntimeInfo;
+    if (typeof parsed.port !== "number" || typeof parsed.token !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class DaemonHost {
+  private child: ChildProcess | null = null;
+  private readonly options: DaemonHostOptions;
+
+  constructor(options: DaemonHostOptions) {
+    this.options = options;
+  }
+
+  get pid(): number | null {
+    return this.child?.pid ?? null;
+  }
+
+  get running(): boolean {
+    return this.child !== null && this.child.exitCode === null;
+  }
+
+  async start(): Promise<DaemonRuntimeInfo> {
+    if (this.child) {
+      throw new Error("daemon 已在运行");
+    }
+    const child = spawn(process.execPath, [resolveDaemonCli()], {
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        AI_PC_BRIDGE_WHITELIST: this.options.whitelist.join(path.delimiter),
+        AI_PC_BRIDGE_MODE: this.options.mode,
+        AI_PC_BRIDGE_RUNTIME_FILE: this.options.runtimeFile,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    this.child = child;
+
+    child.stdout?.on("data", (chunk: Buffer) => this.options.onLog?.(chunk.toString("utf8").trim()));
+    child.stderr?.on("data", (chunk: Buffer) => this.options.onLog?.(chunk.toString("utf8").trim()));
+    child.on("exit", (code) => {
+      this.child = null;
+      this.options.onExit?.(code);
+    });
+
+    const deadline = Date.now() + START_TIMEOUT_MS;
+    for (;;) {
+      if (!this.child) {
+        throw new Error("daemon 启动失败：进程已退出");
+      }
+      const info = await readRuntimeInfo(this.options.runtimeFile);
+      if (info && info.pid === child.pid) {
+        return info;
+      }
+      if (Date.now() > deadline) {
+        this.kill();
+        throw new Error("daemon 启动超时：未检测到 runtime.json");
+      }
+      await delay(POLL_INTERVAL_MS);
+    }
+  }
+
+  async waitForExit(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.child && Date.now() < deadline) {
+      await delay(100);
+    }
+    return this.child === null;
+  }
+
+  kill(): void {
+    if (this.child) {
+      this.child.kill();
+      this.child = null;
+    }
+  }
+}

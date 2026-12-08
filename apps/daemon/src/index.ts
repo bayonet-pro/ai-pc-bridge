@@ -30,7 +30,12 @@ export {
 export type { ToolDescriptor } from "./tools/index.js";
 export type { ToolContext, ToolEnforcement, ToolSuccess } from "./tools/types.js";
 export { AuditLogger, redactSecrets } from "./audit/logger.js";
-export type { AuditEvent, AuditEventType, AuditLoggerOptions } from "./audit/logger.js";
+export type {
+  AuditEvent,
+  AuditEventType,
+  AuditLoggerOptions,
+  AuditRecord,
+} from "./audit/logger.js";
 export {
   ApprovalQueue,
   EmergencyController,

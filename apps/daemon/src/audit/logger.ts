@@ -1,4 +1,4 @@
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { PermissionMode, RiskLevel } from "@ai-pc-bridge/shared";
@@ -94,6 +94,22 @@ export interface AuditLoggerOptions {
   maxLineBytes?: number;
 }
 
+export interface AuditRecord {
+  ts: string;
+  type: AuditEventType;
+  callId?: string;
+  chainId?: string;
+  stepId?: string;
+  tool?: string;
+  mode?: PermissionMode;
+  action?: string;
+  riskLevel?: RiskLevel;
+  ok?: boolean;
+  durationMs?: number;
+  summary?: string;
+  error?: { code: string; message: string };
+}
+
 const DEFAULT_MAX_SUMMARY_CHARS = 500;
 const DEFAULT_MAX_LINE_BYTES = 8192;
 
@@ -155,5 +171,43 @@ export class AuditLogger {
         // 审计写入失败绝不能影响工具执行本身
       });
     return this.writeQueue;
+  }
+
+  async readRecent(limit = 50): Promise<AuditRecord[]> {
+    const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 50;
+    let files: string[] = [];
+    try {
+      files = (await readdir(this.baseDir))
+        .filter((name) => name.startsWith("audit-") && name.endsWith(".jsonl"))
+        .sort()
+        .reverse();
+    } catch {
+      return [];
+    }
+    const records: AuditRecord[] = [];
+    for (const name of files) {
+      if (records.length >= safeLimit) {
+        break;
+      }
+      let content = "";
+      try {
+        content = await readFile(path.join(this.baseDir, name), "utf8");
+      } catch {
+        continue;
+      }
+      const lines = content.split(/\r?\n/).filter((line) => line.trim() !== "");
+      for (let index = lines.length - 1; index >= 0 && records.length < safeLimit; index -= 1) {
+        const line = lines[index];
+        if (!line) {
+          continue;
+        }
+        try {
+          records.push(JSON.parse(line) as AuditRecord);
+        } catch {
+          continue;
+        }
+      }
+    }
+    return records;
   }
 }

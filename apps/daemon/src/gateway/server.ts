@@ -70,6 +70,8 @@ const ApprovalBody = z.object({
 
 const EmergencyBody = z.object({ reason: z.string().min(1).optional() });
 
+const AuditBody = z.object({ limit: z.number().int().min(1).max(500).default(50) });
+
 export interface GatewayOptions {
   whitelist: string[];
   port?: number;
@@ -83,6 +85,7 @@ export interface GatewayOptions {
   enableMcp?: boolean;
   maxBodyBytes?: number;
   rpcTimeoutMs?: number;
+  onShutdown?: () => void | Promise<void>;
 }
 
 export interface ClientInfo {
@@ -250,6 +253,7 @@ export class LocalGateway implements Gateway {
   private whitelistState: string[];
   private startedAt: Date;
   private boundPort = 0;
+  private shutdownRequested = false;
   private exitHandler: (() => void) | undefined;
 
   constructor(options: GatewayOptions) {
@@ -508,6 +512,16 @@ export class LocalGateway implements Gateway {
     return this.options.runtimeFile ?? runtimeFilePath();
   }
 
+  private requestShutdown(): void {
+    if (this.shutdownRequested) {
+      return;
+    }
+    this.shutdownRequested = true;
+    setTimeout(() => {
+      void this.stop().then(() => this.options.onShutdown?.());
+    }, 30);
+  }
+
   private createContext(ids: { callId?: string; chainId?: string; stepId?: string } = {}): ToolContext {
     return createToolContext([...this.whitelistState], {
       snapshotDir: this.options.snapshotDir,
@@ -642,6 +656,14 @@ export class LocalGateway implements Gateway {
       case "emergency.reset":
         this.resetEmergency();
         return { triggered: false };
+      case "audit.recent": {
+        const body = AuditBody.parse(params ?? {});
+        return { entries: await this.safety.audit.readRecent(body.limit) };
+      }
+      case "system.shutdown": {
+        this.requestShutdown();
+        return { stopping: true };
+      }
       case "tool.call": {
         const body = ToolCallBody.parse(params ?? {});
         return this.callTool(body);
@@ -680,6 +702,11 @@ export class LocalGateway implements Gateway {
       }
       if (method === "GET" && route === "/tools") {
         sendJson(res, 200, { tools: this.getState().tools });
+        return;
+      }
+      if (method === "GET" && route === "/audit") {
+        const parsed = AuditBody.parse({ limit: Number(url.searchParams.get("limit") ?? 50) });
+        sendJson(res, 200, { entries: await this.safety.audit.readRecent(parsed.limit) });
         return;
       }
       if (method !== "POST") {
