@@ -10,3 +10,7 @@ coverage/
 
 .DS_Store
 Thumbs.db
+
+sidecars/win-uia/.venv/
+__pycache__/
+*.pyc

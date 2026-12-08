@@ -20,12 +20,21 @@ export interface ExtensionBridge {
   call: (method: string, params?: unknown, options?: { timeoutMs?: number }) => Promise<unknown>;
 }
 
+export interface DesktopBridge {
+  call: <T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: { timeoutMs?: number },
+  ) => Promise<T>;
+}
+
 export interface ToolContext {
   guard: PathGuard;
   snapshots: SnapshotStore;
   signal?: AbortSignal;
   enforcement?: ToolEnforcement;
   extension?: ExtensionBridge;
+  desktop?: DesktopBridge;
 }
 
 export interface ToolSuccess {

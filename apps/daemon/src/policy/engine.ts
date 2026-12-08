@@ -22,7 +22,6 @@ const ASSIST_APPROVAL_ACTION_TYPES: readonly ApprovalActionType[] = [
   "web.payment",
   "web.upload",
   "external.message",
-  "desktop.input",
   "credential.access",
 ];
 

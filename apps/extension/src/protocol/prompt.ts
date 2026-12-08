@@ -29,6 +29,14 @@ const TOOL_USAGE: Record<string, string> = {
     "{ tabId: 数字, direction?: \"up\"|\"down\"|\"top\"|\"bottom\", amount?: 1-20, handle?: \"e1\" }",
   web_upload_file:
     "{ tabId: 数字, handle: \"e5\", path: 白名单内绝对路径 }（≤5MB，强制人工审批）",
+  desktop_list_windows: "{ processName?: 进程名关键字 }（只读，过滤隐藏系统窗口）",
+  desktop_inspect_controls:
+    "{ hwnd: 数字, maxDepth?: 1-8, maxNodes?: 1-400 }（返回 c1/c2 句柄与支持的 Pattern）",
+  desktop_invoke_control:
+    "{ hwnd: 数字, handle: \"c3\", action?: \"invoke\"|\"set_value\"|\"toggle\", value?: 文本 }（不抢鼠标；聊天/邮件软件的发送控件强制审批）",
+  desktop_screenshot: "{ hwnd: 数字, maxWidth?: 200-1920 }（只读，返回 PNG 产物用于兜底定位）",
+  desktop_click_at:
+    "{ hwnd: 数字, x: 窗口内横坐标, y: 纵坐标 }（真鼠标兜底；3 秒倒计时保护，拒绝即取消）",
 };
 
 export function buildProtocolPrompt(tools: ToolHint[]): string {

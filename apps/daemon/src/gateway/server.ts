@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { ApprovalRequest, PermissionMode, StepStatus } from "@ai-pc-bridge/shared";
 import { z } from "zod";
 import { MAX_CHAIN_STEPS, runChain } from "../chain/runner.js";
+import { DesktopSidecar } from "../desktop/sidecar.js";
 import type { ChainRunResult, ChainStepDefinition, ChainStepUpdate } from "../chain/runner.js";
 import { BridgeError, isBridgeErrorCode } from "../errors.js";
 import { PathGuard } from "../fs/path-guard.js";
@@ -255,10 +256,16 @@ export class LocalGateway implements Gateway {
   private boundPort = 0;
   private shutdownRequested = false;
   private exitHandler: (() => void) | undefined;
+  private readonly desktopSidecar: DesktopSidecar;
 
   constructor(options: GatewayOptions) {
     this.options = options;
     this.whitelistState = [...options.whitelist];
+    this.desktopSidecar = new DesktopSidecar({
+      onLog: (line) => {
+        console.log(`[uia] ${line}`);
+      },
+    });
     new PathGuard({ whitelist: this.whitelistState, deniedPaths: options.deniedPaths });
     this.token = options.token ?? generateToken();
     this.safety = createSafetyRuntime({
@@ -341,6 +348,7 @@ export class LocalGateway implements Gateway {
     };
     await writeRuntimeFile(this.runtimeInfo, this.runtimeFile());
     this.exitHandler = () => {
+      this.desktopSidecar.killNow();
       removeRuntimeFileSync(this.runtimeFile());
     };
     process.once("exit", this.exitHandler);
@@ -351,6 +359,7 @@ export class LocalGateway implements Gateway {
       process.off("exit", this.exitHandler);
       this.exitHandler = undefined;
     }
+    await this.desktopSidecar.dispose();
     for (const client of [...this.clientsBySocket.values()]) {
       for (const pending of client.pending.values()) {
         clearTimeout(pending.timer);
@@ -455,6 +464,7 @@ export class LocalGateway implements Gateway {
 
   triggerEmergency(reason = "全局急停"): { aborted: number; rejected: number } {
     const result = this.safety.emergency.trigger(reason);
+    void this.desktopSidecar.dispose();
     this.events.emit({
       type: "emergency_state_changed",
       triggered: true,
@@ -537,6 +547,13 @@ export class LocalGateway implements Gateway {
       },
       extension: {
         call: (method, params, options) => this.callExtension(method, params, options),
+      },
+      desktop: {
+        call: <T>(
+          method: string,
+          params?: Record<string, unknown>,
+          options?: { timeoutMs?: number },
+        ) => this.desktopSidecar.call<T>(method, params, options),
       },
     });
   }

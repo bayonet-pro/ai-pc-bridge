@@ -27,6 +27,18 @@ import {
   officeWriteExcel,
 } from "./office.js";
 import { ShellRunArgs, shellRun } from "./shell.js";
+import {
+  DesktopClickAtArgs,
+  DesktopInspectControlsArgs,
+  DesktopInvokeControlArgs,
+  DesktopListWindowsArgs,
+  DesktopScreenshotArgs,
+  desktopClickAt,
+  desktopInspectControls,
+  desktopInvokeControl,
+  desktopListWindows,
+  desktopScreenshot,
+} from "./desktop.js";
 import type { ToolContext, ToolEnforcement, ToolSuccess } from "./types.js";
 import {
   WebClickArgs,
@@ -177,6 +189,44 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     schema: WebUploadFileArgs,
     actionType: "web.upload",
   },
+  {
+    name: "desktop_list_windows",
+    description:
+      "列出可见桌面窗口（hwnd、标题、进程名、窗口坐标）；只读，自动过滤零宽高与隐藏的系统窗口。",
+    riskLevel: "low",
+    schema: DesktopListWindowsArgs,
+    readOnly: true,
+  },
+  {
+    name: "desktop_inspect_controls",
+    description:
+      "读取目标窗口的精简 UIA 控件树（限制最大深度与节点数），分配 c1/c2 短句柄并标注支持的 Invoke/Value/Toggle 等 Pattern；只读。",
+    riskLevel: "low",
+    schema: DesktopInspectControlsArgs,
+    readOnly: true,
+  },
+  {
+    name: "desktop_invoke_control",
+    description:
+      "通过 UIA Pattern（Invoke/SetValue/Toggle）后台操作控件，不抢焦点、不移动鼠标；聊天/邮件软件中的「发送」类控件会自动打上 external_send 红线并强制人工审批。",
+    riskLevel: "medium",
+    schema: DesktopInvokeControlArgs,
+  },
+  {
+    name: "desktop_screenshot",
+    description:
+      "截取目标窗口 PNG（自动缩放控制体积），用于读不到 UIA 控件的自绘界面兜底定位；只读。",
+    riskLevel: "low",
+    schema: DesktopScreenshotArgs,
+    readOnly: true,
+  },
+  {
+    name: "desktop_click_at",
+    description:
+      "真鼠标兜底点击（窗口内相对坐标），仅用于读不到 UIA 控件的自绘界面；桌面端右下角弹出 3 秒倒计时保护，assist 档需人工允许，auto 档 3 秒内未拒绝才执行。",
+    riskLevel: "high",
+    schema: DesktopClickAtArgs,
+  },
 ];
 
 type ToolHandler = (rawArgs: unknown, ctx: ToolContext) => Promise<ToolSuccess>;
@@ -202,6 +252,15 @@ const HANDLERS: Record<string, ToolHandler> = {
   web_select: (rawArgs, ctx) => webSelect(WebSelectArgs.parse(rawArgs), ctx),
   web_scroll: (rawArgs, ctx) => webScroll(WebScrollArgs.parse(rawArgs), ctx),
   web_upload_file: (rawArgs, ctx) => webUploadFile(WebUploadFileArgs.parse(rawArgs), ctx),
+  desktop_list_windows: (rawArgs, ctx) =>
+    desktopListWindows(DesktopListWindowsArgs.parse(rawArgs), ctx),
+  desktop_inspect_controls: (rawArgs, ctx) =>
+    desktopInspectControls(DesktopInspectControlsArgs.parse(rawArgs), ctx),
+  desktop_invoke_control: (rawArgs, ctx) =>
+    desktopInvokeControl(DesktopInvokeControlArgs.parse(rawArgs), ctx),
+  desktop_screenshot: (rawArgs, ctx) =>
+    desktopScreenshot(DesktopScreenshotArgs.parse(rawArgs), ctx),
+  desktop_click_at: (rawArgs, ctx) => desktopClickAt(DesktopClickAtArgs.parse(rawArgs), ctx),
 };
 
 export function listTools(): readonly ToolDescriptor[] {
@@ -297,6 +356,7 @@ export function createToolContext(
     signal?: AbortSignal;
     enforcement?: ToolEnforcement;
     extension?: ToolContext["extension"];
+    desktop?: ToolContext["desktop"];
   },
 ): ToolContext {
   return {
@@ -305,5 +365,6 @@ export function createToolContext(
     signal: options?.signal,
     enforcement: options?.enforcement,
     extension: options?.extension,
+    desktop: options?.desktop,
   };
 }

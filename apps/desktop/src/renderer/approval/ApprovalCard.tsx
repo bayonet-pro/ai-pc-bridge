@@ -11,6 +11,7 @@ interface ApprovalCardProps {
 
 export function ApprovalCard({ approval, pendingCount, onDecision }: ApprovalCardProps) {
   const [seconds, setSeconds] = useState(() => remainingSeconds(approval, Date.now()));
+  const autoApprove = approval.autoApproveOnTimeout === true;
 
   useEffect(() => {
     setSeconds(remainingSeconds(approval, Date.now()));
@@ -21,7 +22,7 @@ export function ApprovalCard({ approval, pendingCount, onDecision }: ApprovalCar
   }, [approval]);
 
   return (
-    <div className={`approval risk-${approval.riskLevel}`}>
+    <div className={`approval risk-${approval.riskLevel}${autoApprove ? " auto-exec" : ""}`}>
       <header className="approval-head">
         <span className={`risk-tag risk-${approval.riskLevel}`}>
           {RISK_LABELS[approval.riskLevel]}
@@ -29,12 +30,20 @@ export function ApprovalCard({ approval, pendingCount, onDecision }: ApprovalCar
         <span className="approval-title">
           {ACTION_LABELS[approval.actionType] ?? approval.actionType}
         </span>
-        <span className="countdown" title="超时未响应将自动拒绝">
+        <span
+          className="countdown"
+          title={autoApprove ? "倒计时结束将自动执行，点「现在不行」可立即取消" : "超时未响应将自动拒绝"}
+        >
           {seconds}s
         </span>
       </header>
 
       <p className="approval-summary">{approval.summary}</p>
+      {autoApprove ? (
+        <p className="approval-auto">
+          3 秒真鼠标保护：倒计时结束将自动执行；点「现在不行」立即取消，急停快捷键随时有效。
+        </p>
+      ) : null}
 
       <dl className="approval-meta">
         <div>
@@ -61,7 +70,7 @@ export function ApprovalCard({ approval, pendingCount, onDecision }: ApprovalCar
           允许一次
         </button>
         <button type="button" className="btn danger" onClick={() => onDecision(approval.id, "deny")}>
-          拒绝
+          {autoApprove ? "现在不行（拒绝）" : "拒绝"}
         </button>
         <button type="button" className="btn" onClick={() => onDecision(approval.id, "takeover")}>
           我来接管

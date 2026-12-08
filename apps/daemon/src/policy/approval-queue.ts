@@ -37,6 +37,7 @@ export interface ApprovalQueueOptions {
 
 export interface ApprovalRequestOptions {
   signal?: AbortSignal;
+  autoApproveOnTimeout?: boolean;
 }
 
 interface PendingEntry {
@@ -111,11 +112,21 @@ export class ApprovalQueue {
       impact: input.impact,
       riskLevel: input.riskLevel,
       countdownSeconds: countdown,
+      ...(options.autoApproveOnTimeout === true ? { autoApproveOnTimeout: true } : {}),
       createdAt: this.now(),
     };
 
     return new Promise<ApprovalOutcome>((resolve) => {
       const timer = setTimeout(() => {
+        if (options.autoApproveOnTimeout === true) {
+          this.settle(
+            request.id,
+            "approve_once",
+            "timeout",
+            `倒计时（${countdown}s）结束，用户未拒绝，已自动批准执行`,
+          );
+          return;
+        }
         this.settle(request.id, "deny", "timeout", `审批超时（${countdown}s）未响应`);
       }, countdown * 1000);
       timer.unref();

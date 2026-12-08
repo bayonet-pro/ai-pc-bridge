@@ -16,6 +16,7 @@ export type BridgeErrorCode =
   | "TAB_NOT_MANAGED"
   | "SENSITIVE_PAGE"
   | "WEB_PAGE_ERROR"
+  | "SIDECAR_UNAVAILABLE"
   | "EMERGENCY_STOP";
 
 const BRIDGE_ERROR_CODES: ReadonlySet<string> = new Set<BridgeErrorCode>([
@@ -36,6 +37,7 @@ const BRIDGE_ERROR_CODES: ReadonlySet<string> = new Set<BridgeErrorCode>([
   "TAB_NOT_MANAGED",
   "SENSITIVE_PAGE",
   "WEB_PAGE_ERROR",
+  "SIDECAR_UNAVAILABLE",
   "EMERGENCY_STOP",
 ]);
 

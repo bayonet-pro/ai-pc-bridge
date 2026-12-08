@@ -26,6 +26,7 @@ export interface ApprovalView {
   impact: { scope: ApprovalScope; targets: string[]; detail?: string };
   riskLevel: RiskLevel;
   countdownSeconds: number;
+  autoApproveOnTimeout?: boolean;
   createdAt: string;
 }
 

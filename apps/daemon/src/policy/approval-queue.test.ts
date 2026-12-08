@@ -57,6 +57,23 @@ describe("ApprovalQueue", () => {
     expect(queue.size).toBe(0);
   });
 
+  it("autoApproveOnTimeout 时倒计时结束自动批准（真鼠标 3 秒保护）", async () => {
+    const queue = new ApprovalQueue();
+    const pending = queue.request(
+      { ...sampleInput, actionType: "desktop.input", countdownSeconds: 1 },
+      { autoApproveOnTimeout: true },
+    );
+    const id = await waitForPending(queue);
+    expect(queue.find(id)).toMatchObject({
+      actionType: "desktop.input",
+      autoApproveOnTimeout: true,
+      countdownSeconds: 1,
+    });
+    const outcome = await pending;
+    expect(outcome).toMatchObject({ decision: "approve_once", decidedBy: "timeout" });
+    expect(queue.size).toBe(0);
+  });
+
   it("AbortSignal 中断时立即拒绝挂起审批", async () => {
     const queue = new ApprovalQueue();
     const controller = new AbortController();

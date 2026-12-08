@@ -107,6 +107,7 @@ export const ApprovalRequestSchema = z.object({
   }),
   riskLevel: RiskLevelSchema,
   countdownSeconds: z.number().int().positive(),
+  autoApproveOnTimeout: z.boolean().optional(),
   createdAt: z.coerce.date(),
 });
 export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
