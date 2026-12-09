@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { BridgeError } from "../errors.js";
+import { tr } from "../i18n.js";
 import { isExternalSendTarget } from "../desktop/send-detect.js";
 import { enforceToolPolicy } from "./policy-gate.js";
 import type { ToolContext, ToolSuccess } from "./types.js";
@@ -162,8 +163,11 @@ export async function desktopListWindows(
     ok: true,
     summary:
       keyword === undefined || keyword === ""
-        ? `检测到 ${windows.length} 个可见桌面窗口`
-        : `检测到 ${windows.length} 个进程名包含「${args.processName}」的可见窗口`,
+        ? tr(`检测到 ${windows.length} 个可见桌面窗口`, `Detected ${windows.length} visible desktop window(s)`)
+        : tr(
+            `检测到 ${windows.length} 个进程名包含「${args.processName}」的可见窗口`,
+            `Detected ${windows.length} visible window(s) whose process name contains "${args.processName}"`,
+          ),
     data: { windows },
   };
 }
@@ -182,9 +186,14 @@ export async function desktopInspectControls(
   const last = controls.length > 0 ? controls[controls.length - 1]?.handle : undefined;
   return {
     ok: true,
-    summary: `窗口「${clip(data?.window?.title ?? "", 60)}」共 ${controls.length} 个 UIA 控件（句柄 c1…${
-      last ?? "c0"
-    }）${data?.truncated === true ? "，已达到节点上限被截断" : ""}`,
+    summary: tr(
+      `窗口「${clip(data?.window?.title ?? "", 60)}」共 ${controls.length} 个 UIA 控件（句柄 c1…${
+        last ?? "c0"
+      }）${data?.truncated === true ? "，已达到节点上限被截断" : ""}`,
+      `Window "${clip(data?.window?.title ?? "", 60)}" has ${controls.length} UIA control(s) (handles c1…${
+        last ?? "c0"
+      })${data?.truncated === true ? ", truncated at node limit" : ""}`,
+    ),
     data: {
       window: data?.window,
       controls,
@@ -220,7 +229,10 @@ export async function desktopInvokeControl(
     if (enforcement === undefined) {
       throw new BridgeError(
         "PERMISSION_DENIED",
-        "检测到聊天/办公软件中的「发送」类控件（external_send 红线），缺少审批通道，已强制拦截",
+        tr(
+          "检测到聊天/办公软件中的「发送」类控件（external_send 红线），缺少审批通道，已强制拦截",
+          "Detected a Send-type control in a chat/office app (external_send red line); no approval channel available, blocked",
+        ),
       );
     }
     await enforceToolPolicy(
@@ -239,7 +251,10 @@ export async function desktopInvokeControl(
   }
 
   if (ctx.enforcement?.emergency?.isTriggered) {
-    throw new BridgeError("EMERGENCY_STOP", "全局急停已触发，取消桌面控件操作");
+    throw new BridgeError(
+      "EMERGENCY_STOP",
+      tr("全局急停已触发，取消桌面控件操作", "Emergency stop is active; desktop control operation cancelled"),
+    );
   }
 
   const result = await callDesktop<InvokeResult>(
@@ -256,9 +271,14 @@ export async function desktopInvokeControl(
   const controlName = result?.control?.name ?? control?.name ?? "";
   return {
     ok: true,
-    summary: `已在「${clip(result?.window?.title ?? "", 60)}」通过 UIA ${ACTION_TEXT[args.action]} 控件 ${handle}${
-      controlName === "" ? "" : `（${clip(controlName, 40)}）`
-    }${redLine ? "，发送红线已人工审批" : ""}；未移动鼠标（usedRealMouse: false）`,
+    summary: tr(
+      `已在「${clip(result?.window?.title ?? "", 60)}」通过 UIA ${ACTION_TEXT[args.action]} 控件 ${handle}${
+        controlName === "" ? "" : `（${clip(controlName, 40)}）`
+      }${redLine ? "，发送红线已人工审批" : ""}；未移动鼠标（usedRealMouse: false）`,
+      `Invoked control ${handle}${controlName === "" ? "" : ` (${clip(controlName, 40)})`} via UIA ${ACTION_TEXT[args.action]} in "${clip(result?.window?.title ?? "", 60)}"${
+        redLine ? "; external-send red line approved" : ""
+      }; real mouse not moved (usedRealMouse: false)`,
+    ),
     data: {
       window: result?.window ?? window,
       control: result?.control ?? control,
@@ -284,9 +304,10 @@ export async function desktopScreenshot(
   );
   return {
     ok: true,
-    summary: `已截取窗口「${clip(result?.window?.title ?? "", 60)}」（${result?.width ?? 0}x${
-      result?.height ?? 0
-    }）`,
+    summary: tr(
+      `已截取窗口「${clip(result?.window?.title ?? "", 60)}」（${result?.width ?? 0}x${result?.height ?? 0}）`,
+      `Captured window "${clip(result?.window?.title ?? "", 60)}" (${result?.width ?? 0}x${result?.height ?? 0})`,
+    ),
     data: {
       window: result?.window,
       width: result?.width,
@@ -305,7 +326,10 @@ export async function desktopClickAt(
 ): Promise<ToolSuccess> {
   const enforcement = ctx.enforcement;
   if (enforcement === undefined) {
-    throw new BridgeError("PERMISSION_DENIED", "desktop_click_at 需要审批通道，当前上下文不可用");
+    throw new BridgeError(
+      "PERMISSION_DENIED",
+      tr("desktop_click_at 需要审批通道，当前上下文不可用", "desktop_click_at requires an approval channel; not available in this context"),
+    );
   }
   const window = await callDesktop<WindowInfo>(
     ctx,
@@ -320,13 +344,24 @@ export async function desktopClickAt(
       stepId: enforcement.stepId,
       tool: "desktop_click_at",
       actionType: "desktop.input",
-      summary: `对「${clip(window?.title ?? `窗口 #${args.hwnd}`, 60)}」执行真实鼠标点击 (${args.x}, ${args.y})`,
+      summary: tr(
+        `对「${clip(window?.title ?? `窗口 #${args.hwnd}`, 60)}」执行真实鼠标点击 (${args.x}, ${args.y})`,
+        `Perform a real mouse click at (${args.x}, ${args.y}) on "${clip(window?.title ?? `window #${args.hwnd}`, 60)}"`,
+      ),
       impact: {
         scope: "desktop_app",
-        targets: [`${window?.processName ?? "未知进程"} · ${window?.title ?? `#${args.hwnd}`}`],
+        targets: [
+          `${window?.processName ?? tr("未知进程", "Unknown process")} · ${window?.title ?? `#${args.hwnd}`}`,
+        ],
         detail: auto
-          ? "真鼠标兜底操作：3 秒倒计时内未拒绝将自动执行；可随时点「现在不行」或触发急停"
-          : "真鼠标兜底操作：需要人工允许后才会移动鼠标点击",
+          ? tr(
+              "真鼠标兜底操作：3 秒倒计时内未拒绝将自动执行；可随时点「现在不行」或触发急停",
+              "Real-mouse fallback: runs automatically after the 3-second countdown unless denied; use “Not now” or emergency stop at any time",
+            )
+          : tr(
+              "真鼠标兜底操作：需要人工允许后才会移动鼠标点击",
+              "Real-mouse fallback: the mouse is only moved after manual approval",
+            ),
       },
       riskLevel: "high",
       countdownSeconds: 3,

@@ -1,3 +1,4 @@
+import { t } from "../i18n.js";
 import type { BridgeStatus } from "../shared/messages.js";
 
 export interface UiHandlers {
@@ -106,18 +107,18 @@ button.danger:hover { background: #6d3333; }
 
 function modeLabel(status: BridgeStatus): string {
   if (!status.paired) {
-    return "未配对";
+    return t("未配对", "Unpaired");
   }
   if (status.emergency) {
-    return "已急停";
+    return t("已急停", "E-stopped");
   }
   if (status.disconnected) {
-    return "已断开";
+    return t("已断开", "Disconnected");
   }
   if (status.connected) {
-    return "已连接";
+    return t("已连接", "Connected");
   }
-  return status.connecting ? "连接中…" : "未连接";
+  return status.connecting ? t("连接中…", "Connecting…") : t("未连接", "Not connected");
 }
 
 export function createBridgeUi(handlers: UiHandlers): BridgeUi {
@@ -145,7 +146,7 @@ export function createBridgeUi(handlers: UiHandlers): BridgeUi {
   title.textContent = "AI PC Bridge";
   const statusText = document.createElement("span");
   statusText.className = "status";
-  statusText.textContent = "未配对";
+  statusText.textContent = t("未配对", "Unpaired");
   head.append(dot, title, statusText);
 
   const body = document.createElement("div");
@@ -156,21 +157,21 @@ export function createBridgeUi(handlers: UiHandlers): BridgeUi {
   const enabledBox = document.createElement("input");
   enabledBox.type = "checkbox";
   const switchText = document.createElement("span");
-  switchText.textContent = "启用本机桥梁";
+  switchText.textContent = t("启用本机桥梁", "Enable local bridge");
   switchLabel.append(enabledBox, switchText);
 
   const row = document.createElement("div");
   row.className = "row";
   const injectButton = document.createElement("button");
   injectButton.type = "button";
-  injectButton.textContent = "注入工具引导词";
+  injectButton.textContent = t("注入工具引导词", "Insert tool guide prompt");
   const pauseButton = document.createElement("button");
   pauseButton.type = "button";
-  pauseButton.textContent = "暂停";
+  pauseButton.textContent = t("暂停", "Pause");
   const stopButton = document.createElement("button");
   stopButton.type = "button";
   stopButton.className = "danger";
-  stopButton.textContent = "急停";
+  stopButton.textContent = t("急停", "E-stop");
   row.append(injectButton, pauseButton, stopButton);
 
   const hint = document.createElement("div");
@@ -213,7 +214,7 @@ export function createBridgeUi(handlers: UiHandlers): BridgeUi {
     update(status: BridgeStatus): void {
       paused = status.paused;
       enabledBox.checked = status.enabled;
-      pauseButton.textContent = status.paused ? "继续" : "暂停";
+      pauseButton.textContent = status.paused ? t("继续", "Resume") : t("暂停", "Pause");
       statusText.textContent = modeLabel(status);
       dot.className = "dot";
       if (status.emergency) {
@@ -224,12 +225,12 @@ export function createBridgeUi(handlers: UiHandlers): BridgeUi {
         dot.classList.add("connecting");
       }
       const parts: string[] = [];
-      parts.push(`权限档位：${status.mode ?? "未知"}`);
-      parts.push(`工具 ${status.tools.length} 个`);
-      parts.push(`白名单 ${status.whitelist.length} 个`);
-      parts.push(`连续接力上限 ${status.maxRounds} 轮`);
+      parts.push(t(`权限档位：${status.mode ?? "未知"}`, `Permission mode: ${status.mode ?? "unknown"}`));
+      parts.push(t(`工具 ${status.tools.length} 个`, `${status.tools.length} tools`));
+      parts.push(t(`白名单 ${status.whitelist.length} 个`, `${status.whitelist.length} whitelisted`));
+      parts.push(t(`连续接力上限 ${status.maxRounds} 轮`, `Max relay rounds: ${status.maxRounds}`));
       if (status.paused) {
-        parts.push("已暂停");
+        parts.push(t("已暂停", "Paused"));
       }
       hint.textContent = parts.join(" · ");
     },
@@ -237,7 +238,7 @@ export function createBridgeUi(handlers: UiHandlers): BridgeUi {
       const details = document.createElement("details");
       details.className = card.ok ? "card ok" : "card error";
       const summary = document.createElement("summary");
-      summary.textContent = `${card.title} · ${card.ok ? "成功" : "失败"}`;
+      summary.textContent = `${card.title} · ${card.ok ? t("成功", "Succeeded") : t("失败", "Failed")}`;
       const bodyBox = document.createElement("div");
       bodyBox.className = "card-body";
       const summaryText = document.createElement("div");

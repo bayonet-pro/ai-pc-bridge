@@ -1,5 +1,6 @@
 import type { PermissionMode } from "@ai-pc-bridge/shared";
 import { AUTOMATION_EVENT, AUTOMATION_MESSAGE } from "../automation/protocol.js";
+import { t } from "../i18n.js";
 import type { AutomationAction } from "../automation/protocol.js";
 import { DEFAULT_MAX_ROUNDS, RelayController } from "../core/relay.js";
 import type { ParsedCall } from "../protocol/call-block.js";
@@ -206,7 +207,7 @@ async function handleReverseRequest(method: string, params: unknown): Promise<un
   if (method.startsWith("web.")) {
     return webController.handle(method.slice(4), params);
   }
-  throw new Error(`扩展未实现方法: ${method}`);
+  throw new Error(t(`扩展未实现方法: ${method}`, `Extension method not implemented: ${method}`));
 }
 
 function ensureClient(): GatewayClient {
@@ -215,7 +216,12 @@ function ensureClient(): GatewayClient {
   }
   const active = config;
   if (active === null) {
-    throw new Error("尚未配对：请先在扩展弹窗中填写本地网关端口与 Token");
+    throw new Error(
+      t(
+        "尚未配对：请先在扩展弹窗中填写本地网关端口与 Token",
+        "Not paired yet: enter the local gateway port and token in the extension popup first",
+      ),
+    );
   }
   client = new GatewayClient({
     port: active.port,
@@ -283,7 +289,7 @@ function toExecuteResult(payload: unknown): ExecuteResult {
   };
   const result = record.result;
   if (typeof result !== "object" || result === null) {
-    return { ok: false, error: { code: "BAD_RESPONSE", message: "网关返回格式异常" } };
+    return { ok: false, error: { code: "BAD_RESPONSE", message: t("网关返回格式异常", "Malformed gateway response") } };
   }
   const entry = result as {
     ok?: unknown;
@@ -293,7 +299,7 @@ function toExecuteResult(payload: unknown): ExecuteResult {
     truncated?: unknown;
   };
   if (entry.ok !== true) {
-    return { ok: false, error: { code: "BAD_RESPONSE", message: "工具未返回成功结果" } };
+    return { ok: false, error: { code: "BAD_RESPONSE", message: t("工具未返回成功结果", "Tool did not return a success result") } };
   }
   const artifacts = Array.isArray(entry.artifacts)
     ? entry.artifacts
@@ -328,11 +334,11 @@ async function executeTool(call: ParsedCall): Promise<ExecuteResult> {
 
 async function testConnection(port: number, token: string): Promise<TestConnectionResponse> {
   if (!Number.isInteger(port) || port < MIN_PORT || port > MAX_PORT) {
-    return { ok: false, error: `端口需为 ${MIN_PORT}-${MAX_PORT} 的整数` };
+    return { ok: false, error: t(`端口需为 ${MIN_PORT}-${MAX_PORT} 的整数`, `Port must be an integer between ${MIN_PORT} and ${MAX_PORT}`) };
   }
   const trimmed = token.trim();
   if (trimmed === "") {
-    return { ok: false, error: "Token 不能为空" };
+    return { ok: false, error: t("Token 不能为空", "Token cannot be empty") };
   }
   try {
     const response = await fetch(`http://127.0.0.1:${port}/state`, {
@@ -342,12 +348,12 @@ async function testConnection(port: number, token: string): Promise<TestConnecti
     });
     if (!response.ok) {
       if (response.status === 401) {
-        return { ok: false, error: "Token 不正确（401）" };
+        return { ok: false, error: t("Token 不正确（401）", "Incorrect token (401)") };
       }
       if (response.status === 403) {
-        return { ok: false, error: "来源被网关拒绝（403）" };
+        return { ok: false, error: t("来源被网关拒绝（403）", "Origin rejected by the gateway (403)") };
       }
-      return { ok: false, error: `网关返回 HTTP ${response.status}` };
+      return { ok: false, error: t(`网关返回 HTTP ${response.status}`, `Gateway returned HTTP ${response.status}`) };
     }
     applyState(await response.json());
     void broadcastStatus();
@@ -358,7 +364,7 @@ async function testConnection(port: number, token: string): Promise<TestConnecti
       whitelistCount: snapshot.whitelist.length,
     };
   } catch (error) {
-    return { ok: false, error: `无法连接本地网关：${errorMessage(error)}` };
+    return { ok: false, error: t(`无法连接本地网关：${errorMessage(error)}`, `Cannot connect to the local gateway: ${errorMessage(error)}`) };
   }
 }
 
@@ -400,21 +406,33 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       const conversation = typeof message.conversation === "string" ? message.conversation : "";
       const text = typeof message.text === "string" ? message.text : "";
       if (config === null) {
-        return emptyOutcome("尚未配对：请先在扩展弹窗中填写本地网关端口与 Token", conversation);
+        return emptyOutcome(
+          t(
+            "尚未配对：请先在扩展弹窗中填写本地网关端口与 Token",
+            "Not paired yet: enter the local gateway port and token in the extension popup first",
+          ),
+          conversation,
+        );
       }
       if (disconnected) {
         return emptyOutcome(
-          "已断开本地网关连接：请在扩展弹窗点「保存并连接」或重新自动配对后再试",
+          t(
+            "已断开本地网关连接：请在扩展弹窗点「保存并连接」或重新自动配对后再试",
+            "Disconnected from the local gateway: click “Save & connect” or auto-pair again in the extension popup",
+          ),
           conversation,
         );
       }
       if (!enabled) {
-        return emptyOutcome("本机桥梁未启用", conversation);
+        return emptyOutcome(t("本机桥梁未启用", "Local bridge is disabled"), conversation);
       }
       try {
         await ensureClient().ensureConnected(3_000);
       } catch (error) {
-        return emptyOutcome(`本地网关未连接：${errorMessage(error)}`, conversation);
+        return emptyOutcome(
+          t(`本地网关未连接：${errorMessage(error)}`, `Local gateway is not connected: ${errorMessage(error)}`),
+          conversation,
+        );
       }
       const outcome = await relay.handleMessage(conversation, text);
       return {
@@ -433,7 +451,7 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
     }
     case "bridge:prompt": {
       if (snapshot.tools.length === 0) {
-        return { ok: false, prompt: "", error: "尚未获取到工具列表，请先连接桌面端" };
+        return { ok: false, prompt: "", error: t("尚未获取到工具列表，请先连接桌面端", "Tool list not available yet; connect to the desktop app first") };
       }
       return { ok: true, prompt: buildProtocolPrompt(snapshot.tools) };
     }
@@ -441,7 +459,7 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       try {
         const active = ensureClient();
         await active.ensureConnected(3_000);
-        await active.request("emergency.stop", { reason: "浏览器扩展急停" });
+        await active.request("emergency.stop", { reason: t("浏览器扩展急停", "Emergency stop from the browser extension") });
         snapshot.emergency = true;
         void broadcastStatus();
         return { ok: true };
@@ -455,7 +473,10 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       const token = provided !== "" ? provided : (config?.token ?? "");
       const next = normalizeConfig({ port, token });
       if (next === null) {
-        return { ok: false, error: `端口需为 ${MIN_PORT}-${MAX_PORT} 的整数，且 Token 不能为空` };
+        return { ok: false, error: t(
+          `端口需为 ${MIN_PORT}-${MAX_PORT} 的整数，且 Token 不能为空`,
+          `Port must be an integer between ${MIN_PORT} and ${MAX_PORT} and the token cannot be empty`,
+        ) };
       }
       config = next;
       await saveConfig(storage, next);
@@ -481,7 +502,7 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       return { ok: true };
     }
     default:
-      return { ok: false, error: "未知消息类型" };
+      return { ok: false, error: t("未知消息类型", "Unknown message type") };
   }
 }
 

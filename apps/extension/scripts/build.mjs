@@ -18,6 +18,20 @@ async function copyStatic() {
     path.join(distDir, "popup/index.html"),
   );
   await generateIcons(path.join(distDir, "icons"));
+  for (const locale of ["en", "zh_CN"]) {
+    await mkdir(path.join(distDir, "_locales", locale), { recursive: true });
+    await copyFile(
+      path.join(packageRoot, "_locales", locale, "messages.json"),
+      path.join(distDir, "_locales", locale, "messages.json"),
+    );
+  }
+}
+
+let staticCopy = Promise.resolve();
+
+function queueStaticCopy() {
+  staticCopy = staticCopy.then(copyStatic, copyStatic);
+  return staticCopy;
 }
 
 const staticPlugin = {
@@ -27,7 +41,7 @@ const staticPlugin = {
       if (result.errors.length > 0) {
         return;
       }
-      await copyStatic();
+      await queueStaticCopy();
     });
   },
 };
@@ -78,6 +92,6 @@ if (watch) {
   console.log("[extension] 监听源码变化中，按 Ctrl+C 结束");
 } else {
   await Promise.all(targets.map((options) => build(options)));
-  await copyStatic();
+  await queueStaticCopy();
   console.log(`[extension] 构建完成 → ${distDir}`);
 }

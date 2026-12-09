@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { PermissionMode } from "@ai-pc-bridge/shared";
+import type { Locale } from "../shared/locale.js";
 
 export function defaultRuntimeFilePath(): string {
   return (
@@ -29,6 +30,7 @@ export interface DaemonHostOptions {
   runtimeFile: string;
   port?: number;
   token?: string;
+  locale?: Locale;
   onLog?: (line: string) => void;
   onExit?: (code: number | null) => void;
 }
@@ -100,7 +102,7 @@ export class DaemonHost {
 
   async start(): Promise<DaemonRuntimeInfo> {
     if (this.child) {
-      throw new Error("daemon 已在运行");
+      throw new Error(this.options.locale === "en" ? "Daemon is already running" : "daemon 已在运行");
     }
     const child = spawn(process.execPath, [resolveDaemonCli()], {
       env: {
@@ -108,6 +110,7 @@ export class DaemonHost {
         ELECTRON_RUN_AS_NODE: "1",
         AI_PC_BRIDGE_WHITELIST: this.options.whitelist.join(path.delimiter),
         AI_PC_BRIDGE_MODE: this.options.mode,
+        AI_PC_BRIDGE_LOCALE: this.options.locale ?? "zh",
         AI_PC_BRIDGE_RUNTIME_FILE: this.options.runtimeFile,
         ...(this.options.port !== undefined ? { AI_PC_BRIDGE_PORT: String(this.options.port) } : {}),
         ...(this.options.token !== undefined ? { AI_PC_BRIDGE_TOKEN: this.options.token } : {}),
@@ -127,7 +130,7 @@ export class DaemonHost {
     const deadline = Date.now() + START_TIMEOUT_MS;
     for (;;) {
       if (!this.child) {
-        throw new Error("daemon 启动失败：进程已退出");
+        throw new Error(this.options.locale === "en" ? "Daemon failed to start: process exited" : "daemon 启动失败：进程已退出");
       }
       const info = await readRuntimeInfo(this.options.runtimeFile);
       if (info && info.pid === child.pid) {
@@ -135,7 +138,7 @@ export class DaemonHost {
       }
       if (Date.now() > deadline) {
         this.kill();
-        throw new Error("daemon 启动超时：未检测到 runtime.json");
+        throw new Error(this.options.locale === "en" ? "Daemon start timed out: runtime.json not found" : "daemon 启动超时：未检测到 runtime.json");
       }
       await delay(POLL_INTERVAL_MS);
     }

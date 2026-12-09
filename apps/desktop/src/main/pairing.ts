@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import type { Server } from "node:http";
+import type { Locale } from "../shared/locale.js";
 
 export const PAIRING_PORT = 39217;
 export const PAIRING_WINDOW_MS = 60_000;
@@ -33,18 +34,24 @@ export function closePairingWindow(): void {
   closeServer();
 }
 
-export async function openPairingWindow(getInfo: () => PairingInfo | null): Promise<PairingResult> {
+export async function openPairingWindow(
+  getInfo: () => PairingInfo | null,
+  locale: Locale = "zh",
+): Promise<PairingResult> {
   closeServer();
   const instance = createServer((req, res) => {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    // 浏览器扩展发起的跨域请求必带 Origin；缺少 Origin 的本地进程请求一律拒绝，避免任意程序直接取走 Token
-    if (origin === undefined || !EXTENSION_ORIGIN.test(origin)) {
+    // 实测 Chrome 扩展页面发起 fetch 时不带 Origin（sec-fetch-site: none），而恶意网页的跨域请求必带 Origin；
+    // 因此只拒绝带了非扩展 Origin 的请求，既保证一键配对可用，也挡住网页侧偷取 Token
+    if (origin !== undefined && !EXTENSION_ORIGIN.test(origin)) {
       res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ error: "仅允许浏览器扩展访问" }));
       return;
     }
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Vary", "Origin");
+    if (origin !== undefined) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Methods": "GET, OPTIONS",
@@ -88,7 +95,13 @@ export async function openPairingWindow(getInfo: () => PairingInfo | null): Prom
   } catch (error) {
     instance.close();
     const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `配对端口 ${PAIRING_PORT} 不可用：${reason}` };
+    return {
+      ok: false,
+      message:
+        locale === "en"
+          ? `Pairing port ${PAIRING_PORT} is unavailable: ${reason}`
+          : `配对端口 ${PAIRING_PORT} 不可用：${reason}`,
+    };
   }
   server = instance;
   const expiresAt = Date.now() + PAIRING_WINDOW_MS;

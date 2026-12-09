@@ -6,6 +6,7 @@ import type {
   ApprovalScope,
   RiskLevel,
 } from "@ai-pc-bridge/shared";
+import { tr } from "../i18n.js";
 
 export type ApprovalDecisionKind = "approve_once" | "deny" | "takeover";
 export type ApprovalDecider = "user" | "timeout" | "emergency_stop";
@@ -93,7 +94,7 @@ export class ApprovalQueue {
         approvalId: "none",
         decision: "deny",
         decidedBy: "timeout",
-        reason: "任务已中断，未进入审批",
+        reason: tr("任务已中断，未进入审批", "Task interrupted before approval"),
       });
     }
     const countdown =
@@ -123,16 +124,19 @@ export class ApprovalQueue {
             request.id,
             "approve_once",
             "timeout",
-            `倒计时（${countdown}s）结束，用户未拒绝，已自动批准执行`,
+            tr(
+              `倒计时（${countdown}s）结束，用户未拒绝，已自动批准执行`,
+              `Countdown (${countdown}s) elapsed without denial; auto-approved`,
+            ),
           );
           return;
         }
-        this.settle(request.id, "deny", "timeout", `审批超时（${countdown}s）未响应`);
+        this.settle(request.id, "deny", "timeout", tr(`审批超时（${countdown}s）未响应`, `Approval timed out after ${countdown}s`),);
       }, countdown * 1000);
       timer.unref();
 
       const onAbort = (): void => {
-        this.settle(request.id, "deny", "timeout", "任务已中断，审批自动拒绝");
+        this.settle(request.id, "deny", "timeout", tr("任务已中断，审批自动拒绝", "Task interrupted; approval auto-denied"));
       };
       options.signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -158,7 +162,7 @@ export class ApprovalQueue {
 
   rejectAll(
     decidedBy: ApprovalDecider = "emergency_stop",
-    reason = "所有挂起审批已自动拒绝",
+    reason = tr("所有挂起审批已自动拒绝", "All pending approvals were auto-denied"),
   ): number {
     const ids = [...this.entries.keys()];
     let rejected = 0;

@@ -1,4 +1,5 @@
 import type { RiskLevel } from "@ai-pc-bridge/shared";
+import { tr } from "../i18n.js";
 
 export interface CommandRiskMatch {
   id: string;
@@ -180,12 +181,40 @@ const RULES: readonly RiskRule[] = [
   },
 ];
 
+const DESCRIPTION_EN: Record<string, string> = {
+  "posix-rm-recursive": "Recursive/forced delete (rm -rf)",
+  "windows-del-recursive": "Recursively delete directory contents (del /s)",
+  "windows-format": "Format disk (format)",
+  "windows-reg-delete": "Delete registry key (reg delete)",
+  "piped-remote-script": "Download and pipe directly to a shell (curl | sh)",
+  "powershell-remove-item-recurse": "PowerShell recursive delete (Remove-Item -Recurse)",
+  "windows-rd-rmdir-recursive": "Recursively delete directory (rd /s, rmdir /s)",
+  "powershell-iex": "PowerShell dynamic code execution (iex / Invoke-Expression)",
+  "powershell-encoded-command": "PowerShell Base64 encoded command (-EncodedCommand / -enc)",
+  "windows-net-user": "Account/group operation (net user / net localgroup)",
+  "windows-icacls": "Modify file ACL permissions (icacls)",
+  "windows-takeown": "Take file ownership (takeown)",
+  "windows-cacls": "Modify file ACL permissions (cacls)",
+  "windows-schtasks-create": "Create scheduled task (schtasks /create)",
+  "windows-sc-service": "Modify/stop/delete a system service (sc)",
+  "windows-shutdown": "Shutdown/restart (shutdown)",
+  "windows-bcdedit": "Modify boot configuration (bcdedit)",
+  "windows-diskpart": "Disk partition operation (diskpart)",
+  "windows-vssadmin-delete": "Delete shadow copies (vssadmin delete)",
+  "windows-cipher-wipe": "Wipe free disk space (cipher /w)",
+  "powershell-runas": "Launch elevated process (Start-Process -Verb runas)",
+  "posix-sudo": "Elevated execution (sudo)",
+  "posix-dd-device": "Write directly to block device (dd of=/dev/...)",
+  "posix-mkfs": "Format filesystem (mkfs)",
+  "posix-chmod-777-recursive": "Recursively grant all permissions (chmod -R 777)",
+};
+
 export function assessCommandRisk(command: string): CommandRiskAssessment {
   const matches: CommandRiskMatch[] = [];
   let highest: RiskLevel = "low";
   for (const rule of RULES) {
     if (rule.pattern.test(command)) {
-      matches.push({ id: rule.id, level: rule.level, description: rule.description });
+      matches.push({ id: rule.id, level: rule.level, description: tr(rule.description, DESCRIPTION_EN[rule.id] ?? rule.description) });
       if (RISK_ORDER[rule.level] > RISK_ORDER[highest]) {
         highest = rule.level;
       }

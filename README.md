@@ -46,8 +46,11 @@ ai-pc-bridge/
 └── sidecars/win-uia             # Windows UI Automation Python 侧车
 ```
 
-## 安全模型（默认拒绝）
+## 界面语言
 
+桌面端、托盘菜单、审批弹窗、浏览器扩展弹窗与网页悬浮面板会根据系统 / 浏览器语言自动切换：中文环境显示简体中文，其余环境显示英文。daemon 的审批摘要与任务时间轴文案跟随桌面端语言（`AI_PC_BRIDGE_LOCALE=zh|en`）。界面语言无需手动设置。
+
+## 安全模型（默认拒绝）
 | 档位 | 行为 |
 | :--- | :--- |
 | `readonly`（只看） | 只放行只读工具；任何写入、命令、点击直接拒绝 |
@@ -151,5 +154,6 @@ pnpm smoke:win
 | `PC_BRIDGE_UIA_EXE` / `PC_BRIDGE_UIA_SCRIPT` / `PC_BRIDGE_UIA_PYTHON` | 覆盖桌面侧车可执行文件 / 脚本 / 解释器 |
 | `AI_PC_BRIDGE_SMOKE_EXIT_MS` | 桌面端启动 N 毫秒后自动优雅退出（冒烟用） |
 | `CHROME_PATH` | 网页 E2E 使用的 Chrome 路径 |
+| `AI_PC_BRIDGE_LOCALE` | daemon 文案语言（`zh` / `en`，由桌面端自动传入） |
 
 发布前请按 [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md) 完成签名、审核材料与用户引导。分步开发流程见 [WORKFLOW.md](./WORKFLOW.md)。

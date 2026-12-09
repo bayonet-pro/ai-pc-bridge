@@ -1,3 +1,5 @@
+import { t } from "../i18n.js";
+
 const HOST_ID = "pc-bridge-ai-bar";
 
 const STYLE = `
@@ -73,22 +75,22 @@ export function createBar(handlers: BarHandlers): BarController {
   dot.className = "dot";
   const label = document.createElement("span");
   label.className = "label";
-  label.textContent = "AI 正在操作此页面";
+  label.textContent = t("AI 正在操作此页面", "AI is operating this page");
   const takeoverButton = document.createElement("button");
   takeoverButton.type = "button";
   takeoverButton.className = "primary";
-  takeoverButton.textContent = "我来接管";
+  takeoverButton.textContent = t("我来接管", "I’ll take over");
   const abortButton = document.createElement("button");
   abortButton.type = "button";
   abortButton.className = "danger";
-  abortButton.textContent = "终止";
+  abortButton.textContent = t("终止", "Abort");
   const resumeButton = document.createElement("button");
   resumeButton.type = "button";
-  resumeButton.textContent = "恢复 AI";
+  resumeButton.textContent = t("恢复 AI", "Resume AI");
   resumeButton.hidden = true;
   const closeButton = document.createElement("button");
   closeButton.type = "button";
-  closeButton.textContent = "关闭";
+  closeButton.textContent = t("关闭", "Close");
   closeButton.hidden = true;
   bar.append(dot, label, takeoverButton, abortButton, resumeButton, closeButton);
   shadow.append(style, bar);
@@ -107,7 +109,9 @@ export function createBar(handlers: BarHandlers): BarController {
   function render(): void {
     bar.hidden = false;
     bar.classList.toggle("taken", takenOver);
-    label.textContent = takenOver ? "已由你接管 · AI 操作已暂停" : "AI 正在操作此页面";
+    label.textContent = takenOver
+      ? t("已由你接管 · AI 操作已暂停", "Taken over by you · AI paused")
+      : t("AI 正在操作此页面", "AI is operating this page");
     takeoverButton.hidden = takenOver;
     abortButton.hidden = takenOver;
     resumeButton.hidden = !takenOver;

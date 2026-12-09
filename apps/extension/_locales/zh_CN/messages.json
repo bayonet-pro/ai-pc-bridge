@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "AI PC Bridge"
+  },
+  "extDescription": {
+    "message": "让网页端 AI 在授权范围内安全调用本机工具（AI PC Bridge）"
+  }
+}

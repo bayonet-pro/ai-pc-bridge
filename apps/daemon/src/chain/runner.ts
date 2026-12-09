@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RiskLevel } from "@ai-pc-bridge/shared";
 import { BridgeError } from "../errors.js";
+import { tr } from "../i18n.js";
 import { TOOL_DEFINITIONS, executeTool } from "../tools/index.js";
 import type { ToolContext } from "../tools/types.js";
 
@@ -200,7 +201,9 @@ export async function runChain(
         tool: step.tool,
         status: "skipped",
         durationMs: 0,
-        summary: cancelled ? "未执行（任务已取消）" : "未执行（前序步骤失败）",
+        summary: cancelled
+          ? tr("未执行（任务已取消）", "Not run (task cancelled)")
+          : tr("未执行（前序步骤失败）", "Not run (previous step failed)"),
         artifactPaths: [],
       });
       continue;
@@ -253,7 +256,7 @@ export async function runChain(
           tool: step.tool,
           status: "cancelled",
           durationMs,
-          summary: "已取消",
+          summary: tr("已取消", "Cancelled"),
           riskLevel: descriptor?.riskLevel,
           artifactPaths: [],
           error: { code: bridgeError.code, message: bridgeError.message },
@@ -269,8 +272,8 @@ export async function runChain(
           durationMs,
           summary:
             bridgeError.code === "TAKEN_OVER"
-              ? "已由人工接管，串联中止"
-              : "全局急停，串联中止",
+              ? tr("已由人工接管，串联中止", "Taken over by a human; chain stopped")
+              : tr("全局急停，串联中止", "Global emergency stop; chain stopped"),
           riskLevel: descriptor?.riskLevel,
           artifactPaths: [],
           error: { code: bridgeError.code, message: bridgeError.message },
@@ -283,7 +286,7 @@ export async function runChain(
         tool: step.tool,
         status: "failed",
         durationMs,
-        summary: `步骤失败: ${bridgeError.message}`,
+        summary: tr(`步骤失败: ${bridgeError.message}`, `Step failed: ${bridgeError.message}`),
         riskLevel: descriptor?.riskLevel,
         artifactPaths: [],
         error: { code: bridgeError.code, message: bridgeError.message },

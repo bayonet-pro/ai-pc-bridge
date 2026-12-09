@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 import type { GatewayEventPayload } from "../shared/ipc.js";
+import type { Locale } from "../shared/locale.js";
 
 export type GatewayConnectionStatus = "connecting" | "connected" | "disconnected";
 
@@ -10,6 +11,7 @@ export interface GatewayClientOptions {
   name?: string;
   requestTimeoutMs?: number;
   reconnectDelayMs?: number;
+  locale?: Locale;
   onEvent: (event: GatewayEventPayload) => void;
   onStatus: (status: GatewayConnectionStatus, message?: string) => void;
 }
@@ -62,7 +64,7 @@ export class GatewayClient {
 
     socket.on("close", (code, reason) => {
       this.connected = false;
-      this.rejectAll(new Error(`网关连接已关闭（${code}）`));
+      this.rejectAll(new Error(this.options.locale === "en" ? `Gateway connection closed (${code})` : `网关连接已关闭（${code}）`));
       this.options.onStatus("disconnected", reason.toString("utf8") || undefined);
       if (!this.closedByUser) {
         setTimeout(() => {
@@ -100,13 +102,13 @@ export class GatewayClient {
         return;
       }
       const errorPayload = (frame.error ?? {}) as { code?: string; message?: string };
-      const error = new Error(errorPayload.message ?? "网关调用失败");
+      const error = new Error(errorPayload.message ?? (this.options.locale === "en" ? "Gateway call failed" : "网关调用失败"));
       (error as Error & { code?: string }).code = errorPayload.code;
       entry.reject(error);
       return;
     }
     if (frame.type === "error") {
-      this.options.onStatus("disconnected", String(frame.message ?? "网关返回错误"));
+      this.options.onStatus("disconnected", String(frame.message ?? (this.options.locale === "en" ? "Gateway returned an error" : "网关返回错误")));
     }
   }
 
@@ -120,14 +122,14 @@ export class GatewayClient {
 
   request<T = unknown>(method: string, params?: unknown): Promise<T> {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error("网关未连接"));
+      return Promise.reject(new Error(this.options.locale === "en" ? "Gateway is not connected" : "网关未连接"));
     }
     const id = `desk-${randomUUID().slice(0, 8)}`;
     const timeoutMs = this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`网关调用超时（${timeoutMs}ms）: ${method}`));
+        reject(new Error(this.options.locale === "en" ? `Gateway call timed out (${timeoutMs}ms): ${method}` : `网关调用超时（${timeoutMs}ms）: ${method}`));
       }, timeoutMs);
       timer.unref();
       this.pending.set(id, {
@@ -141,7 +143,7 @@ export class GatewayClient {
 
   close(): void {
     this.closedByUser = true;
-    this.rejectAll(new Error("客户端已主动关闭"));
+    this.rejectAll(new Error(this.options.locale === "en" ? "Client closed by user" : "客户端已主动关闭"));
     this.socket?.close();
     this.socket = null;
     this.connected = false;

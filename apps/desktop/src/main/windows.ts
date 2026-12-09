@@ -1,6 +1,8 @@
 import { BrowserWindow, screen } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { mainMessages } from "./i18n.js";
+import type { Locale } from "../shared/locale.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -9,13 +11,13 @@ export const RENDERER_HTML = path.join(here, "..", "renderer", "index.html");
 
 export type RendererView = "panel" | "approval";
 
-function loadRenderer(window: BrowserWindow, view: RendererView): void {
+function loadRenderer(window: BrowserWindow, view: RendererView, locale: Locale): void {
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
-    void window.loadURL(`${devServerUrl}?view=${view}`);
+    void window.loadURL(`${devServerUrl}?view=${view}&locale=${locale}`);
     return;
   }
-  void window.loadFile(RENDERER_HTML, { query: { view } });
+  void window.loadFile(RENDERER_HTML, { query: { view, locale } });
 }
 
 function webPreferences(): Electron.WebPreferences {
@@ -29,27 +31,30 @@ function webPreferences(): Electron.WebPreferences {
   };
 }
 
-export function createMainWindow(icon: Electron.NativeImage): BrowserWindow {
+export function createMainWindow(icon: Electron.NativeImage, locale: Locale = "zh"): BrowserWindow {
   const window = new BrowserWindow({
     width: 1120,
     height: 780,
     minWidth: 900,
     minHeight: 620,
-    title: "AI PC Bridge 控制面板",
+    title: mainMessages(locale).panelTitle,
     icon,
     show: false,
     autoHideMenuBar: true,
     webPreferences: webPreferences(),
   });
-  loadRenderer(window, "panel");
+  loadRenderer(window, "panel", locale);
   return window;
 }
 
-export function createApprovalWindow(icon: Electron.NativeImage): BrowserWindow {
+export function createApprovalWindow(
+  icon: Electron.NativeImage,
+  locale: Locale = "zh",
+): BrowserWindow {
   const window = new BrowserWindow({
     width: 460,
     height: 360,
-    title: "AI PC Bridge 高危操作确认",
+    title: mainMessages(locale).approvalTitle,
     icon,
     show: false,
     frame: false,
@@ -62,7 +67,7 @@ export function createApprovalWindow(icon: Electron.NativeImage): BrowserWindow 
     webPreferences: webPreferences(),
   });
   window.setAlwaysOnTop(true, "screen-saver");
-  loadRenderer(window, "approval");
+  loadRenderer(window, "approval", locale);
   return window;
 }
 

@@ -1,6 +1,7 @@
 import { pickAdapter } from "../adapters/index.js";
 import type { SiteAdapter } from "../adapters/types.js";
 import { containsCallBlock, fingerprintBlock } from "../protocol/call-block.js";
+import { t } from "../i18n.js";
 import { buildResultMessage } from "../protocol/result.js";
 import { GenerationWatch } from "../protocol/stream-detect.js";
 import { sendToBackground } from "../shared/messages.js";
@@ -27,10 +28,10 @@ const SEND_RETRY_DELAYS: Array<[number, number]> = [
 const MIN_SEND_GAP_MS: [number, number] = [8_000, 15_000];
 
 const SKIP_LABELS: Record<string, string> = {
-  invalid: "指令块无法解析",
-  paused: "已暂停，未执行",
-  round_limit: "已达连续回合上限",
-  duplicate: "重复指令，已忽略",
+  invalid: t("指令块无法解析", "Could not parse the instruction block"),
+  paused: t("已暂停，未执行", "Paused; not executed"),
+  round_limit: t("已达连续回合上限", "Relay round limit reached"),
+  duplicate: t("重复指令，已忽略", "Duplicate instruction ignored"),
 };
 
 function delay(ms: number): Promise<void> {
@@ -70,7 +71,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
       void sendToBackground<BridgeStatus>({ type: "bridge:set-enabled", enabled })
         .then(applyStatus)
         .catch((error: unknown) => {
-          ui.notify(`启用失败：${errorText(error)}`, "error");
+          ui.notify(t(`启用失败：${errorText(error)}`, `Failed to enable: ${errorText(error)}`), "error");
         });
     },
     onInjectPrompt: () => {
@@ -80,20 +81,20 @@ async function start(adapter: SiteAdapter): Promise<void> {
       void sendToBackground<BridgeStatus>({ type: "bridge:set-paused", paused })
         .then(applyStatus)
         .catch((error: unknown) => {
-          ui.notify(`暂停失败：${errorText(error)}`, "error");
+          ui.notify(t(`暂停失败：${errorText(error)}`, `Failed to pause: ${errorText(error)}`), "error");
         });
     },
     onEmergencyStop: () => {
       void sendToBackground<SimpleResponse>({ type: "bridge:emergency-stop" })
         .then((response) => {
           if (!response.ok) {
-            ui.notify(response.error ?? "急停失败", "error");
+            ui.notify(response.error ?? t("急停失败", "Emergency stop failed"), "error");
             return;
           }
-          ui.notify("已触发全局急停", "warn");
+          ui.notify(t("已触发全局急停", "Global emergency stop triggered"), "warn");
         })
         .catch((error: unknown) => {
-          ui.notify(`急停失败：${errorText(error)}`, "error");
+          ui.notify(t(`急停失败：${errorText(error)}`, `Emergency stop failed: ${errorText(error)}`), "error");
         });
     },
   });
@@ -115,16 +116,16 @@ async function start(adapter: SiteAdapter): Promise<void> {
     try {
       const response = await sendToBackground<PromptResponse>({ type: "bridge:prompt" });
       if (!response.ok) {
-        ui.notify(response.error ?? "无法生成工具引导词", "error");
+        ui.notify(response.error ?? t("无法生成工具引导词", "Could not build the tool guide prompt"), "error");
         return;
       }
       if (!(await adapter.fillInput(response.prompt))) {
-        ui.notify("未找到输入框，请手动粘贴", "warn");
+        ui.notify(t("未找到输入框，请手动粘贴", "Input box not found; paste manually"), "warn");
         return;
       }
-      ui.notify("已填入工具引导词，请确认后手动发送", "info");
+      ui.notify(t("已填入工具引导词，请确认后手动发送", "Tool guide prompt inserted; review and send it manually"), "info");
     } catch (error) {
-      ui.notify(`注入失败：${errorText(error)}`, "error");
+      ui.notify(t(`注入失败：${errorText(error)}`, `Insert failed: ${errorText(error)}`), "error");
     }
   }
 
@@ -134,7 +135,9 @@ async function start(adapter: SiteAdapter): Promise<void> {
       ui.addCard({
         title: entry.call.tool,
         ok: result.ok,
-        summary: result.ok ? (result.summary ?? "") : (result.error?.message ?? "执行失败"),
+        summary: result.ok
+          ? (result.summary ?? "")
+          : (result.error?.message ?? t("执行失败", "Execution failed")),
         detail: JSON.stringify(result.ok ? (result.data ?? null) : (result.error ?? null), null, 2),
       });
     }
@@ -143,7 +146,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
         continue;
       }
       ui.addCard({
-        title: SKIP_LABELS[skip.reason] ?? "已跳过",
+        title: SKIP_LABELS[skip.reason] ?? t("已跳过", "Skipped"),
         ok: false,
         summary: skip.detail ?? "",
         detail: skip.raw,
@@ -151,7 +154,10 @@ async function start(adapter: SiteAdapter): Promise<void> {
     }
     if (response.limitReached) {
       ui.notify(
-        `已达到连续接力上限（${status?.maxRounds ?? 10} 轮），自动执行已停止；发送新消息即可重置。`,
+        t(
+          `已达到连续接力上限（${status?.maxRounds ?? 10} 轮），自动执行已停止；发送新消息即可重置。`,
+          `Relay round limit reached (${status?.maxRounds ?? 10}); automatic execution stopped. Send a new message to reset.`,
+        ),
         "warn",
       );
     }
@@ -166,7 +172,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
     }
     for (let attempt = 0; attempt <= SEND_RETRY_DELAYS.length; attempt += 1) {
       if (!(await adapter.fillInput(message))) {
-        ui.notify("未找到输入框，无法自动回填结果", "warn");
+        ui.notify(t("未找到输入框，无法自动回填结果", "Input box not found; cannot fill in the result automatically"), "warn");
         return;
       }
       await delay(randomBetween(SUBMIT_DELAY_MS[0], SUBMIT_DELAY_MS[1]));
@@ -180,10 +186,10 @@ async function start(adapter: SiteAdapter): Promise<void> {
       if (wait === undefined) {
         break;
       }
-      ui.notify("发送被站点限流，正在等待重试…", "warn");
+      ui.notify(t("发送被站点限流，正在等待重试…", "Site is rate-limiting sends; waiting to retry…"), "warn");
       await delay(randomBetween(wait[0], wait[1]));
     }
-    ui.notify("自动发送被站点限流，结果已填入输入框，请稍后手动发送", "warn");
+    ui.notify(t("自动发送被站点限流，结果已填入输入框，请稍后手动发送", "Auto-send was rate-limited; the result is in the input box—send it manually later"), "warn");
   }
 
   async function scan(): Promise<void> {
@@ -223,7 +229,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
       });
       if (!response.ok) {
         blockedUntil = Date.now() + RETRY_COOLDOWN_MS;
-        ui.notify(response.error ?? "指令处理失败", "error");
+        ui.notify(response.error ?? t("指令处理失败", "Failed to process the instruction"), "error");
         return;
       }
       handled.add(signature);
@@ -233,7 +239,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
       }
     } catch (error) {
       blockedUntil = Date.now() + RETRY_COOLDOWN_MS;
-      ui.notify(`指令处理失败：${errorText(error)}`, "error");
+      ui.notify(t(`指令处理失败：${errorText(error)}`, `Failed to process the instruction: ${errorText(error)}`), "error");
     } finally {
       busy = false;
     }

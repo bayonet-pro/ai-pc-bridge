@@ -8,6 +8,7 @@ import type {
   TaskStepEntry,
 } from "../shared/ipc.js";
 import { remainingSeconds } from "../shared/ipc.js";
+import type { Locale } from "../shared/locale.js";
 import type { HotkeyState } from "./hotkey.js";
 
 export { remainingSeconds };
@@ -19,9 +20,11 @@ export interface StoreInit {
   mode: PermissionMode;
   whitelist: string[];
   hotkey: HotkeyState;
+  locale?: Locale;
 }
 
 interface StoreState {
+  locale: Locale;
   status: DesktopStatus;
   statusMessage?: string;
   mode: PermissionMode;
@@ -62,6 +65,7 @@ export class DesktopStore {
 
   constructor(init: StoreInit) {
     this.state = {
+      locale: init.locale ?? "zh",
       status: "starting",
       mode: init.mode,
       whitelist: [...init.whitelist],
@@ -137,6 +141,7 @@ export class DesktopStore {
   snapshot(): DesktopSnapshot {
     const state = this.state;
     return {
+      locale: state.locale,
       status: state.status,
       statusMessage: state.statusMessage,
       mode: state.mode,

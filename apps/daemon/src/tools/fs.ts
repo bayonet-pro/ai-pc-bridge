@@ -2,6 +2,7 @@ import { lstat, open, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { BridgeError } from "../errors.js";
+import { tr } from "../i18n.js";
 import { ensureParentDir, writeFileAtomic } from "../storage/atomic-write.js";
 import type { ToolContext, ToolSuccess } from "./types.js";
 
@@ -78,7 +79,7 @@ export async function fsListDir(
     const roots = [...ctx.guard.whitelistPaths];
     return {
       ok: true,
-      summary: `当前授权目录共 ${roots.length} 个`,
+      summary: tr(`当前授权目录共 ${roots.length} 个`, `${roots.length} authorized director${roots.length === 1 ? "y" : "ies"}`),
       data: { roots },
     };
   }
@@ -148,7 +149,10 @@ export async function fsListDir(
   await walk(root, 1);
   return {
     ok: true,
-    summary: `列出 ${entries.length} 个条目${truncated ? "（已达上限，已截断）" : ""}`,
+    summary: tr(
+      `列出 ${entries.length} 个条目${truncated ? "（已达上限，已截断）" : ""}`,
+      `Listed ${entries.length} entr${entries.length === 1 ? "y" : "ies"}${truncated ? " (limit reached, truncated)" : ""}`,
+    ),
     truncated,
     data: { root, depth: args.depth, entries },
   };
@@ -287,9 +291,14 @@ export async function fsSearchFiles(
 
   return {
     ok: true,
-    summary: `扫描 ${roots.length} 个授权目录、${scannedFiles} 个文件，命中 ${matches.length} 个${
-      truncated ? "（结果已截断）" : ""
-    }`,
+    summary: tr(
+      `扫描 ${roots.length} 个授权目录、${scannedFiles} 个文件，命中 ${matches.length} 个${
+        truncated ? "（结果已截断）" : ""
+      }`,
+      `Scanned ${roots.length} authorized directories and ${scannedFiles} files; ${matches.length} match(es)${
+        truncated ? " (results truncated)" : ""
+      }`,
+    ),
     truncated,
     data: { roots, query: args.query, match: args.match, matches, scannedFiles },
   };
@@ -332,7 +341,10 @@ export async function fsReadText(
   const truncated = info.size > bytesRead;
   return {
     ok: true,
-    summary: `读取 ${bytesRead} 字节${truncated ? `（文件共 ${info.size} 字节，已截断）` : ""}`,
+    summary: tr(
+      `读取 ${bytesRead} 字节${truncated ? `（文件共 ${info.size} 字节，已截断）` : ""}`,
+      `Read ${bytesRead} bytes${truncated ? ` (file is ${info.size} bytes, truncated)` : ""}`,
+    ),
     truncated,
     data: { path: canonical, content: actual.toString("utf8"), bytes: info.size, returnedBytes: bytesRead },
     artifacts: [{ path: canonical, bytes: info.size }],
@@ -358,13 +370,15 @@ export async function fsWriteText(
   }
   const snapshot = await ctx.snapshots.backup(canonical);
   const bytesWritten = await writeFileAtomic(canonical, args.content);
-  const summaryParts = [`写入 ${canonical}（${bytesWritten} 字节）`];
+  const summaryParts = [tr(`写入 ${canonical}（${bytesWritten} 字节）`, `Wrote ${canonical} (${bytesWritten} bytes)`)];
   if (snapshot) {
-    summaryParts.push(`原文件已备份到快照 ${snapshot.snapshotPath}`);
+    summaryParts.push(
+      tr(`原文件已备份到快照 ${snapshot.snapshotPath}`, `Original backed up to snapshot ${snapshot.snapshotPath}`),
+    );
   }
   return {
     ok: true,
-    summary: summaryParts.join("；"),
+    summary: summaryParts.join(tr("；", "; ")),
     data: {
       path: canonical,
       bytesWritten,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { tr } from "../i18n.js";
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
@@ -31,7 +32,7 @@ import {
 } from "./runtime-file.js";
 import type { RuntimeInfo } from "./runtime-file.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 const HELLO_TIMEOUT_MS = 5_000;
@@ -425,7 +426,7 @@ export class LocalGateway implements Gateway {
     void this.safety.audit.log({
       type: "decision",
       action: "permission_changed",
-      summary: `权限档位切换为 ${mode}`,
+      summary: tr(`权限档位切换为 ${mode}`, `Permission mode changed to ${mode}`),
       detail: { mode },
     });
   }
@@ -451,7 +452,7 @@ export class LocalGateway implements Gateway {
     void this.safety.audit.log({
       type: "decision",
       action: "whitelist_changed",
-      summary: `白名单更新，共 ${next.length} 个目录`,
+      summary: tr(`白名单更新，共 ${next.length} 个目录`, `Whitelist updated: ${next.length} director${next.length === 1 ? "y" : "ies"}`),
       detail: { add: update.add ?? [], remove: update.remove ?? [] },
     });
     return [...next];
@@ -462,7 +463,7 @@ export class LocalGateway implements Gateway {
     return this.safety.approvals.resolve(approvalId, decision, "user");
   }
 
-  triggerEmergency(reason = "全局急停"): { aborted: number; rejected: number } {
+  triggerEmergency(reason = tr("全局急停", "Global emergency stop")): { aborted: number; rejected: number } {
     const result = this.safety.emergency.trigger(reason);
     void this.desktopSidecar.dispose();
     this.events.emit({
@@ -490,7 +491,7 @@ export class LocalGateway implements Gateway {
     void this.safety.audit.log({
       type: "emergency",
       action: "reset",
-      summary: "急停已解除",
+      summary: tr("急停已解除", "Emergency stop cleared"),
     });
   }
 
@@ -503,7 +504,7 @@ export class LocalGateway implements Gateway {
       (candidate) => candidate.role === "extension" && candidate.ws.readyState === WebSocket.OPEN,
     );
     if (!client) {
-      throw new BridgeError("NOT_FOUND", "没有在线的浏览器扩展客户端");
+      throw new BridgeError("NOT_FOUND", tr("没有在线的浏览器扩展客户端", "No online browser extension client"));
     }
     const id = `rpc-${randomUUID().slice(0, 8)}`;
     const timeoutMs = options.timeoutMs ?? this.options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
@@ -1017,7 +1018,10 @@ export class LocalGateway implements Gateway {
     void this.safety.audit.log({
       type: "emergency",
       action: action === "resume" ? "web_resume" : "web_takeover",
-      summary: `用户接管 AI 格子标签页 #${record.tabId}（${action}）`,
+      summary: tr(
+        `用户接管 AI 格子标签页 #${record.tabId}（${action}）`,
+        `User took over AI pane tab #${record.tabId} (${action})`,
+      ),
       detail: { tabId: record.tabId, url: record.url, action },
     });
   }

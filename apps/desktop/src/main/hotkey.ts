@@ -30,6 +30,7 @@ export function registerEmergencyHotkey(
   configured: string | undefined,
   register: ShortcutRegistrar,
   onTrigger: () => void,
+  locale: "zh" | "en" = "zh",
 ): HotkeyState {
   const accelerator = resolveAccelerator(configured);
   try {
@@ -40,13 +41,20 @@ export function registerEmergencyHotkey(
     return {
       accelerator,
       registered: false,
-      message: `全局快捷键 ${accelerator} 注册失败（可能被其它程序占用），请使用托盘菜单触发急停`,
+      message:
+        locale === "en"
+          ? `Global shortcut ${accelerator} could not be registered (possibly taken by another app); trigger the emergency stop from the tray menu`
+          : `全局快捷键 ${accelerator} 注册失败（可能被其它程序占用），请使用托盘菜单触发急停`,
     };
   } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
     return {
       accelerator,
       registered: false,
-      message: `全局快捷键 ${accelerator} 注册异常：${error instanceof Error ? error.message : String(error)}`,
+      message:
+        locale === "en"
+          ? `Global shortcut ${accelerator} failed to register: ${reason}`
+          : `全局快捷键 ${accelerator} 注册异常：${reason}`,
     };
   }
 }

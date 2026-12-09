@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { BridgeError } from "../errors.js";
+import { tr } from "../i18n.js";
 import type { ToolContext, ToolSuccess } from "./types.js";
 
 const MAX_CSV_BYTES = 8 * 1024 * 1024;
@@ -142,7 +143,10 @@ export async function csvAggregate(
 
   return {
     ok: true,
-    summary: `汇总 ${files.length} 个 CSV（列「${matchedColumn}」）：共 ${totalRows} 行，合计 ${grandTotal}`,
+    summary: tr(
+      `汇总 ${files.length} 个 CSV（列「${matchedColumn}」）：共 ${totalRows} 行，合计 ${grandTotal}`,
+      `Summarized ${files.length} CSV file(s) (column "${matchedColumn}"): ${totalRows} rows, total ${grandTotal}`,
+    ),
     data: {
       column: matchedColumn,
       files,

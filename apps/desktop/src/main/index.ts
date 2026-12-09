@@ -19,6 +19,9 @@ import type { DesktopConfig } from "./config-store.js";
 import { DaemonHost, defaultRuntimeFilePath } from "./daemon-host.js";
 import { GatewayClient } from "./gateway-client.js";
 import { registerEmergencyHotkey } from "./hotkey.js";
+import { mainMessages } from "./i18n.js";
+import { resolveLocale } from "../shared/locale.js";
+import type { Locale } from "../shared/locale.js";
 import { createIconPng } from "./icons.js";
 import { closePairingWindow, openPairingWindow } from "./pairing.js";
 import { DesktopStore } from "./state.js";
@@ -28,6 +31,9 @@ import { createApprovalWindow, createMainWindow, positionBottomRight } from "./w
 const SIMULATED_COMMAND = "echo Remove-Item -Recurse";
 const AUDIT_LIMIT = 100;
 const APP_USER_MODEL_ID = "com.aipcbridge.desktop";
+
+let locale: Locale = "zh";
+let text = mainMessages(locale);
 
 app.setAppUserModelId(APP_USER_MODEL_ID);
 
@@ -69,7 +75,7 @@ function refreshTray(): void {
       buildTrayMenu(current, {
         setMode: (mode) => void setMode(mode),
         openPanel: () => openPanel(),
-        emergencyStop: () => void emergencyStop("托盘菜单触发急停"),
+        emergencyStop: () => void emergencyStop(text.emergencyReasonTray),
         emergencyReset: () => void emergencyReset(),
         quit: () => void quitApp(),
       }),
@@ -87,7 +93,7 @@ function syncApprovalWindow(): void {
     return;
   }
   if (!approvalWindow || approvalWindow.isDestroyed()) {
-    approvalWindow = createApprovalWindow(normalIcon());
+    approvalWindow = createApprovalWindow(normalIcon(), locale);
     approvalWindow.on("closed", () => {
       approvalWindow = null;
     });
@@ -130,7 +136,7 @@ function scheduleAuditRefresh(): void {
 
 async function refreshAudit(): Promise<ActionResult> {
   if (!client?.isConnected) {
-    return { ok: false, message: "网关未连接" };
+    return { ok: false, message: text.gatewayNotConnected };
   }
   try {
     const result = await client.request<{ entries: DesktopSnapshot["audit"] }>("audit.recent", {
@@ -161,7 +167,7 @@ async function startGateway(): Promise<void> {
   if (host || settings.whitelist.length === 0) {
     return;
   }
-  store.patch({ status: "connecting", statusMessage: "正在启动本地网关…" });
+  store.patch({ status: "connecting", statusMessage: text.gatewayStarting });
   broadcast();
   if (settings.gatewayToken === null) {
     settings = await configStore.update({ gatewayToken: randomBytes(32).toString("hex") });
@@ -175,6 +181,7 @@ async function startGateway(): Promise<void> {
       runtimeFile,
       port,
       token,
+      locale,
       onLog: (line) => {
         if (line !== "") {
           console.log(`[daemon] ${line}`);
@@ -185,7 +192,7 @@ async function startGateway(): Promise<void> {
         client?.close();
         client = null;
         if (!isQuitting) {
-          store.patch({ status: "disconnected", statusMessage: "本地网关已退出" });
+          store.patch({ status: "disconnected", statusMessage: text.gatewayExited });
           broadcast();
         }
       },
@@ -205,7 +212,7 @@ async function startGateway(): Promise<void> {
       }
       current?.kill();
       host = null;
-      store.patch({ statusMessage: "固定端口被占用，改用随机端口重试…" });
+      store.patch({ statusMessage: text.fixedPortBusy });
       info = await spawnHost(undefined).start();
     }
     if (settings.gatewayPort !== info.port) {
@@ -215,18 +222,19 @@ async function startGateway(): Promise<void> {
       runtime: { port: info.port, pid: info.pid },
       token: info.token,
       status: "connecting",
-      statusMessage: "正在连接网关…",
+      statusMessage: text.connectingGateway,
     });
     client = new GatewayClient({
       port: info.port,
       token: info.token,
+      locale,
       onEvent: handleGatewayEvent,
       onStatus: (status, message) => {
         if (status === "connected") {
           store.patch({ status: "connected", statusMessage: undefined });
           void refreshAudit();
         } else if (status === "disconnected") {
-          store.patch({ status: "disconnected", statusMessage: message ?? "网关连接已断开" });
+          store.patch({ status: "disconnected", statusMessage: message ?? text.gatewayDisconnected });
         } else {
           store.patch({ status: "connecting" });
         }
@@ -238,8 +246,8 @@ async function startGateway(): Promise<void> {
   } catch (error) {
     host = null;
     const message = error instanceof Error ? error.message : String(error);
-    store.patch({ status: "disconnected", statusMessage: `网关启动失败：${message}` });
-    notify("AI PC Bridge 网关启动失败", message);
+    store.patch({ status: "disconnected", statusMessage: text.gatewayStartFailed(message) });
+    notify(text.gatewayFailTitle, message);
     broadcast();
   }
 }
@@ -260,7 +268,7 @@ async function setMode(mode: PermissionMode): Promise<ActionResult> {
 
 async function addWhitelist(dir: string): Promise<ActionResult> {
   if (dir.trim() === "") {
-    return { ok: false, message: "目录不能为空" };
+    return { ok: false, message: text.dirEmpty };
   }
   settings = await configStore.update({ whitelist: [...settings.whitelist, dir] });
   store.patch({ whitelist: [...settings.whitelist] });
@@ -279,7 +287,7 @@ async function addWhitelist(dir: string): Promise<ActionResult> {
 
 async function removeWhitelist(dir: string): Promise<ActionResult> {
   if (settings.whitelist.length <= 1) {
-    return { ok: false, message: "至少需要保留一个授权目录" };
+    return { ok: false, message: text.keepOneWhitelist };
   }
   settings = await configStore.update({
     whitelist: settings.whitelist.filter((entry) => entry !== dir),
@@ -298,25 +306,25 @@ async function removeWhitelist(dir: string): Promise<ActionResult> {
 
 async function emergencyStop(reason: string): Promise<ActionResult> {
   if (!client?.isConnected) {
-    notify("AI PC Bridge", "网关未连接，无法触发急停");
-    return { ok: false, message: "网关未连接" };
+    notify("AI PC Bridge", text.emergencyNoGateway);
+    return { ok: false, message: text.gatewayNotConnected };
   }
   try {
     const result = await client.request<{ aborted: number; rejected: number }>("emergency.stop", {
       reason,
     });
-    notify("AI PC Bridge 已急停", `已中止 ${result.aborted} 个任务，拒绝 ${result.rejected} 个审批`);
+    notify(text.emergencyStoppedTitle, text.emergencyStoppedBody(result.aborted, result.rejected));
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    notify("AI PC Bridge 急停失败", message);
+    notify(text.emergencyFailedTitle, message);
     return { ok: false, message };
   }
 }
 
 async function emergencyReset(): Promise<ActionResult> {
   if (!client?.isConnected) {
-    return { ok: false, message: "网关未连接" };
+    return { ok: false, message: text.gatewayNotConnected };
   }
   try {
     await client.request("emergency.reset");
@@ -328,30 +336,30 @@ async function emergencyReset(): Promise<ActionResult> {
 
 async function simulateApproval(): Promise<ActionResult> {
   if (!client?.isConnected) {
-    return { ok: false, message: "网关未连接，请先添加白名单目录并等待连接" };
+    return { ok: false, message: text.simulateNoGateway };
   }
   const current = snapshot();
   if (current.mode === "readonly") {
     return {
       ok: false,
-      message: "当前为「只看」档，不会触发审批；请先切换到「帮我干活」或「完全放手」",
+      message: text.simulateReadonly,
     };
   }
   const cwd = current.whitelist[0];
   if (!cwd) {
-    return { ok: false, message: "请先添加白名单目录" };
+    return { ok: false, message: text.simulateNoWhitelist };
   }
   void client
     .request("tool.call", { tool: "shell_run", args: { command: SIMULATED_COMMAND, cwd } })
     .catch(() => {
       // 审批被拒绝 / 接管 / 急停时工具调用会抛错，这里无需处理
     });
-  return { ok: true, message: "已发起模拟高危命令，请在右下角弹窗中审批" };
+  return { ok: true, message: text.simulateStarted };
 }
 
 function openPanel(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow(normalIcon());
+    mainWindow = createMainWindow(normalIcon(), locale);
     attachMainWindowHandlers(mainWindow);
   }
   mainWindow.show();
@@ -403,7 +411,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.setMode, (_event, mode: PermissionMode) => setMode(mode));
   ipcMain.handle(IPC_CHANNELS.pickDirectory, async () => {
     const result = await dialog.showOpenDialog({
-      title: "选择允许 AI 访问的文件夹",
+      title: text.pickDirectoryTitle,
       properties: ["openDirectory", "createDirectory"],
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);
@@ -414,7 +422,7 @@ function registerIpc(): void {
     IPC_CHANNELS.resolveApproval,
     async (_event, approvalId: string, decision: "approve_once" | "deny" | "takeover") => {
       if (!client?.isConnected) {
-        return { ok: false, message: "网关未连接" } satisfies ActionResult;
+        return { ok: false, message: text.gatewayNotConnected } satisfies ActionResult;
       }
       try {
         await client.request("approval.resolve", { approvalId, decision });
@@ -427,18 +435,18 @@ function registerIpc(): void {
       }
     },
   );
-  ipcMain.handle(IPC_CHANNELS.emergencyStop, () => emergencyStop("主面板触发急停"));
+  ipcMain.handle(IPC_CHANNELS.emergencyStop, () => emergencyStop(text.emergencyReasonPanel));
   ipcMain.handle(IPC_CHANNELS.emergencyReset, () => emergencyReset());
   ipcMain.handle(IPC_CHANNELS.copyToken, async () => {
     const token = snapshot().token;
     if (!token) {
-      return { ok: false, message: "网关未启动，暂无配对 Token" } satisfies ActionResult;
+      return { ok: false, message: text.tokenUnavailable } satisfies ActionResult;
     }
     clipboard.writeText(token);
     if ((await clipboard.readText()) !== token) {
-      return { ok: false, message: "写入剪贴板失败，请检查剪贴板权限后重试" } satisfies ActionResult;
+      return { ok: false, message: text.clipboardFailed } satisfies ActionResult;
     }
-    return { ok: true, message: "配对 Token 已复制到剪贴板" } satisfies ActionResult;
+    return { ok: true, message: text.tokenCopied } satisfies ActionResult;
   });
   ipcMain.handle(IPC_CHANNELS.startPairing, async () => {
     const result = await openPairingWindow(() => {
@@ -446,13 +454,13 @@ function registerIpc(): void {
       return current.runtime && current.token
         ? { port: current.runtime.port, token: current.token }
         : null;
-    });
+    }, locale);
     if (!result.ok) {
       return { ok: false, message: result.message } satisfies ActionResult;
     }
     return {
       ok: true,
-      message: "自动配对窗口已开启（60 秒）：请在扩展弹窗点「自动配对」",
+      message: text.pairingWindowOpened,
     } satisfies ActionResult;
   });
   ipcMain.handle(IPC_CHANNELS.simulateApproval, () => simulateApproval());
@@ -460,19 +468,23 @@ function registerIpc(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  locale = resolveLocale(app.getLocale());
+  text = mainMessages(locale);
   settings = await configStore.load();
   const hotkey = registerEmergencyHotkey(
     settings.emergencyAccelerator,
     (accelerator, callback) => globalShortcut.register(accelerator, callback),
-    () => void emergencyStop("全局快捷键触发急停"),
+    () => void emergencyStop(text.emergencyReasonHotkey),
+    locale,
   );
   store = new DesktopStore({
     mode: settings.mode,
     whitelist: settings.whitelist,
     hotkey,
+    locale,
   });
   if (!hotkey.registered && hotkey.message) {
-    notify("AI PC Bridge 快捷键不可用", hotkey.message);
+    notify(text.hotkeyUnavailableTitle, hotkey.message);
   }
 
   registerIpc();
@@ -489,13 +501,13 @@ async function bootstrap(): Promise<void> {
     }, smokeExitMs).unref();
   }
 
-  mainWindow = createMainWindow(normalIcon());
+  mainWindow = createMainWindow(normalIcon(), locale);
   attachMainWindowHandlers(mainWindow);
 
   if (settings.whitelist.length === 0) {
     store.patch({
       status: "unconfigured",
-      statusMessage: "请先在主面板添加允许 AI 访问的文件夹",
+      statusMessage: text.unconfiguredMessage,
     });
     broadcast();
     mainWindow.show();

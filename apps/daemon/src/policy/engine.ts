@@ -7,6 +7,7 @@ import type {
 } from "@ai-pc-bridge/shared";
 import { BridgeError } from "../errors.js";
 import type { PathGuard } from "../fs/path-guard.js";
+import { tr } from "../i18n.js";
 import { assessCommandRisk } from "../shell/risk.js";
 
 export const RED_LINE_TAGS = ["payment", "password", "captcha", "external_send"] as const;
@@ -143,44 +144,59 @@ export class PolicyEngine {
 
     if (mode === "readonly") {
       if (descriptor.readOnly) {
-        return { ...base, action: "allow", reason: `只看模式放行只读工具 ${descriptor.name}` };
+        return {
+          ...base,
+          action: "allow",
+          reason: tr(`只看模式放行只读工具 ${descriptor.name}`, `View-only mode allowed read-only tool ${descriptor.name}`),
+        };
       }
       return {
         ...base,
         action: "deny",
-        reason: `只看模式仅允许只读工具，已拒绝 ${descriptor.name}`,
+        reason: tr(
+          `只看模式仅允许只读工具，已拒绝 ${descriptor.name}`,
+          `View-only mode only allows read-only tools; denied ${descriptor.name}`,
+        ),
       };
     }
 
     if (mode === "assist") {
       if (redLine) {
+        const tagsText = redLineTags.join(", ") || descriptor.actionType;
         return {
           ...base,
           action: "approval",
-          reason: `红线操作（${redLineTags.join(", ") || descriptor.actionType}）必须人工审批`,
+          reason: tr(
+            `红线操作（${tagsText}）必须人工审批`,
+            `Red-line operation (${tagsText}) requires manual approval`,
+          ),
           approval: this.buildApproval(
             descriptor,
             args,
             riskLevel,
             overwrite,
-            `红线操作：${redLineTags.join(", ") || descriptor.actionType}`,
+            tr(`红线操作：${tagsText}`, `Red-line operation: ${tagsText}`),
           ),
         };
       }
       if (descriptor.readOnly) {
-        return { ...base, action: "allow", reason: `帮我干活模式放行只读工具 ${descriptor.name}` };
+        return {
+          ...base,
+          action: "allow",
+          reason: tr(`帮我干活模式放行只读工具 ${descriptor.name}`, `Assist mode allowed read-only tool ${descriptor.name}`),
+        };
       }
       if (descriptor.name === "shell_run") {
         return {
           ...base,
           action: "approval",
-          reason: "终端命令在帮我干活模式下必须人工审批",
+          reason: tr("终端命令在帮我干活模式下必须人工审批", "Shell commands require manual approval in assist mode"),
           approval: this.buildApproval(
             descriptor,
             args,
             riskLevel,
             overwrite,
-            "终端命令需人工审批",
+            tr("终端命令需人工审批", "Shell command requires manual approval"),
             commandDetail,
           ),
         };
@@ -189,13 +205,13 @@ export class PolicyEngine {
         return {
           ...base,
           action: "approval",
-          reason: "覆盖已有文件必须人工审批",
+          reason: tr("覆盖已有文件必须人工审批", "Overwriting an existing file requires manual approval"),
           approval: this.buildApproval(
             descriptor,
             args,
             riskLevel,
             overwrite,
-            "将覆盖已有文件",
+            tr("将覆盖已有文件", "Will overwrite an existing file"),
           ),
         };
       }
@@ -206,23 +222,36 @@ export class PolicyEngine {
         return {
           ...base,
           action: "approval",
-          reason: `${descriptor.actionType} 类操作必须人工审批`,
+          reason: tr(
+            `${descriptor.actionType} 类操作必须人工审批`,
+            `${descriptor.actionType} operations require manual approval`,
+          ),
           approval: this.buildApproval(
             descriptor,
             args,
             riskLevel,
             overwrite,
-            `${descriptor.name} 需要人工确认`,
+            tr(`${descriptor.name} 需要人工确认`, `${descriptor.name} requires manual confirmation`),
           ),
         };
       }
-      return { ...base, action: "allow", reason: `帮我干活模式放行常规操作 ${descriptor.name}` };
+      return {
+        ...base,
+        action: "allow",
+        reason: tr(`帮我干活模式放行常规操作 ${descriptor.name}`, `Assist mode allowed routine operation ${descriptor.name}`),
+      };
     }
 
     if (redLine || highRisk) {
       const reason = highRisk
-        ? `高危命令/操作触发红线（风险等级 ${riskLevel}），完全放手模式下仍强制审批`
-        : `红线操作（${redLineTags.join(", ") || descriptor.actionType}）强制审批`;
+        ? tr(
+            `高危命令/操作触发红线（风险等级 ${riskLevel}），完全放手模式下仍强制审批`,
+            `High-risk command/operation hits a red line (risk: ${riskLevel}); approval is still required in full-auto mode`,
+          )
+        : tr(
+            `红线操作（${redLineTags.join(", ") || descriptor.actionType}）强制审批`,
+            `Red-line operation (${redLineTags.join(", ") || descriptor.actionType}) requires approval`,
+          );
       return {
         ...base,
         action: "approval",
@@ -231,7 +260,11 @@ export class PolicyEngine {
       };
     }
 
-    return { ...base, action: "allow", reason: `完全放手模式放行常规操作 ${descriptor.name}` };
+    return {
+      ...base,
+      action: "allow",
+      reason: tr(`完全放手模式放行常规操作 ${descriptor.name}`, `Full-auto mode allowed routine operation ${descriptor.name}`),
+    };
   }
 
   private async detectOverwrite(
@@ -263,41 +296,47 @@ export class PolicyEngine {
     const actionType = descriptor.actionType ?? "credential.access";
     const targets: string[] = [];
     let scope: ApprovalScope = "system";
-    let summary = `${descriptor.name} 操作`;
+    let summary = tr(`${descriptor.name} 操作`, `${descriptor.name} operation`);
 
     if (descriptor.name === "shell_run" && typeof args.command === "string") {
       scope = "command";
-      targets.push(typeof args.cwd === "string" ? args.cwd : "默认授权目录");
-      summary = `执行终端命令: ${truncate(args.command, 200)}`;
+      targets.push(typeof args.cwd === "string" ? args.cwd : tr("默认授权目录", "Default authorized directory"));
+      summary = tr(`执行终端命令: ${truncate(args.command, 200)}`, `Run shell command: ${truncate(args.command, 200)}`);
     } else if (typeof args.tabId === "number") {
       scope = "webpage";
-      targets.push(`AI 格子标签页 #${args.tabId}`);
+      targets.push(tr(`AI 格子标签页 #${args.tabId}`, `AI pane tab #${args.tabId}`));
       if (typeof args.path === "string") {
         targets.push(args.path);
-        summary = `上传文件 ${truncate(args.path, 160)} 到标签页 #${args.tabId}`;
+        summary = tr(
+          `上传文件 ${truncate(args.path, 160)} 到标签页 #${args.tabId}`,
+          `Upload file ${truncate(args.path, 160)} to tab #${args.tabId}`,
+        );
       } else {
-        summary = `${descriptor.name} 操作标签页 #${args.tabId}`;
+        summary = tr(
+          `${descriptor.name} 操作标签页 #${args.tabId}`,
+          `${descriptor.name} on tab #${args.tabId}`,
+        );
       }
     } else if (typeof args.path === "string") {
       scope = "file";
       targets.push(args.path);
-      const suffix = overwrite ? "（覆盖已有文件）" : "";
+      const suffix = overwrite ? tr("（覆盖已有文件）", " (overwrites existing file)") : "";
       summary =
         descriptor.actionType === "office.write"
-          ? `写入 Excel ${truncate(args.path, 200)}${suffix}`
-          : `写入文件 ${truncate(args.path, 200)}${suffix}`;
+          ? tr(`写入 Excel ${truncate(args.path, 200)}${suffix}`, `Write Excel ${truncate(args.path, 200)}${suffix}`)
+          : tr(`写入文件 ${truncate(args.path, 200)}${suffix}`, `Write file ${truncate(args.path, 200)}${suffix}`);
     } else {
       targets.push(descriptor.name);
     }
 
     const detailParts = [reason];
     if (extraDetail) {
-      detailParts.push(`命中规则: ${extraDetail}`);
+      detailParts.push(tr(`命中规则: ${extraDetail}`, `Matched rule: ${extraDetail}`));
     }
     return {
       actionType,
       summary,
-      impact: { scope, targets, detail: detailParts.join("；") },
+      impact: { scope, targets, detail: detailParts.join(tr("；", "; ")) },
       riskLevel,
     };
   }

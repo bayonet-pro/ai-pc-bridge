@@ -5,6 +5,7 @@ import type {
   RiskLevel,
   StepStatus,
 } from "@ai-pc-bridge/shared";
+import type { Locale } from "./locale.js";
 
 export type TaskStepStatus = StepStatus | "skipped";
 
@@ -65,6 +66,7 @@ export interface HotkeyState {
 }
 
 export interface DesktopSnapshot {
+  locale?: Locale;
   status: DesktopStatus;
   statusMessage?: string;
   mode: PermissionMode;

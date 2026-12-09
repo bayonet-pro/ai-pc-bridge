@@ -49,6 +49,10 @@ ai-pc-bridge/
 └── sidecars/win-uia             # Windows UI Automation sidecar (Python)
 ```
 
+## UI language
+
+The desktop app, tray menu, approval popup, extension popup, and in-page floating panel follow the system/browser language automatically: Simplified Chinese on Chinese systems and English everywhere else. Daemon approval summaries and the task timeline follow the desktop language (`AI_PC_BRIDGE_LOCALE=zh|en`). No manual setting is required.
+
 ## Security model (deny by default)
 
 | Mode | Behavior |
@@ -154,5 +158,6 @@ The smoke test uses an isolated config/runtime directory and a temporary `--user
 | `PC_BRIDGE_UIA_EXE` / `PC_BRIDGE_UIA_SCRIPT` / `PC_BRIDGE_UIA_PYTHON` | Override the desktop sidecar executable / script / interpreter |
 | `AI_PC_BRIDGE_SMOKE_EXIT_MS` | Gracefully exit the desktop app after N ms (smoke testing) |
 | `CHROME_PATH` | Chrome path used by the web E2E |
+| `AI_PC_BRIDGE_LOCALE` | daemon message language (`zh` / `en`, passed automatically by the desktop app) |
 
 Before release, complete signing, review materials, and user onboarding per [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md). See [WORKFLOW.md](./WORKFLOW.md) for the step-by-step development workflow. Chinese usage notes and FAQ are in [USAGE.md](./USAGE.md).

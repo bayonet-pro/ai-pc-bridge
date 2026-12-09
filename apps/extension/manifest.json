@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "AI PC Bridge",
-  "version": "0.1.0",
-  "description": "让网页端 AI 在授权范围内安全调用本机工具（AI PC Bridge）",
+  "name": "__MSG_extName__",
+  "version": "0.1.1",
+  "description": "__MSG_extDescription__",
+  "default_locale": "en",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "alarms", "tabs", "tabGroups", "scripting"],
   "host_permissions": ["<all_urls>"],
@@ -11,7 +12,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "AI PC Bridge",
+    "default_title": "__MSG_extName__",
     "default_popup": "popup/index.html",
     "default_icon": {
       "16": "icons/icon16.png",
