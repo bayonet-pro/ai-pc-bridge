@@ -94,11 +94,14 @@
     <h1>AI PC Bridge 配对</h1>
     <div class="field">
       <label for="port">本地网关端口</label>
-      <input id="port" type="number" min="1" max="65535" placeholder="例如 39217" />
+      <input id="port" type="number" min="1" max="65535" placeholder="自动配对会自动填入" />
     </div>
     <div class="field">
       <label for="token">访问 Token（桌面端复制）</label>
       <input id="token" type="password" placeholder="已保存，留空则保持不变" />
+    </div>
+    <div class="row">
+      <button id="auto-pair" type="button">自动配对（推荐）</button>
     </div>
     <div class="row">
       <button id="save" type="button">保存并连接</button>
@@ -106,7 +109,9 @@
     </div>
     <div id="status" class="status">读取中…</div>
     <div id="detail" class="detail"></div>
+    <div id="hint" class="message"></div>
     <div class="row">
+      <button id="disconnect" type="button">断开连接</button>
       <button id="clear" type="button">清空指令去重记录</button>
     </div>
     <div id="message" class="message"></div>

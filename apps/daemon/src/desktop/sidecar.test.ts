@@ -27,6 +27,10 @@ rl.on("line", (line) => {
       process.stderr.write("boom-detail\\n");
       setTimeout(() => process.exit(2), 60);
       break;
+    case "missing-dep":
+      process.stderr.write("ModuleNotFoundError: No module named 'uiautomation'\\n");
+      setTimeout(() => process.exit(1), 60);
+      break;
     case "slow":
       setTimeout(() => reply({ id: req.id, result: { slow: true } }), 2000);
       break;
@@ -88,6 +92,14 @@ describe("DesktopSidecar", () => {
     expect((error as BridgeError).code).toBe("SIDECAR_UNAVAILABLE");
     expect((error as BridgeError).message).toContain("boom-detail");
     expect(sidecar.running).toBe(false);
+  });
+
+  it("缺少 Python 依赖时给出可执行的排查提示", async () => {
+    const sidecar = createSidecar();
+    const error = await sidecar.call("missing-dep").catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(BridgeError);
+    expect((error as BridgeError).code).toBe("SIDECAR_UNAVAILABLE");
+    expect((error as BridgeError).message).toContain("requirements.txt");
   });
 
   it("调用超时后重启侧车，后续调用可恢复", async () => {

@@ -287,12 +287,14 @@ export async function executeTool(
     throw new BridgeError("UNKNOWN_TOOL", `未知工具: ${name}`);
   }
   const enforcement = ctx.enforcement;
+  const ownScope = !ctx.signal ? enforcement?.emergency?.createScope() : undefined;
+  const effectiveCtx: ToolContext = ownScope ? { ...ctx, signal: ownScope.signal } : ctx;
   const startedAt = Date.now();
   try {
     if (enforcement) {
-      await enforcePolicy(name, rawArgs, ctx, enforcement);
+      await enforcePolicy(name, rawArgs, effectiveCtx, enforcement);
     }
-    const result = await handler(rawArgs, ctx);
+    const result = await handler(rawArgs, effectiveCtx);
     await enforcement?.audit?.log({
       type: "result",
       callId: enforcement.callId,
@@ -321,6 +323,10 @@ export async function executeTool(
       error: { code: normalized.code, message: normalized.message },
     });
     throw normalized;
+  } finally {
+    if (ownScope) {
+      enforcement?.emergency?.releaseScope(ownScope);
+    }
   }
 }
 

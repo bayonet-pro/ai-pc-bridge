@@ -42,12 +42,18 @@ export class EmergencyController {
     return controller;
   }
 
+  releaseScope(controller: AbortController): void {
+    this.controllers.delete(controller);
+  }
+
   trigger(reason = "全局急停"): { aborted: number; rejected: number } {
     if (this.triggered) {
       return { aborted: 0, rejected: 0 };
     }
     this.triggered = true;
     this.triggeredAt = this.now();
+    // 先结算挂起审批：审批等待同时监听 scope signal，先 abort 会被当作普通中断结算成 timeout
+    const rejected = this.approvals?.rejectAll("emergency_stop", reason) ?? 0;
     let aborted = 0;
     for (const controller of [...this.controllers]) {
       if (!controller.signal.aborted) {
@@ -56,7 +62,6 @@ export class EmergencyController {
       }
     }
     this.controllers.clear();
-    const rejected = this.approvals?.rejectAll("emergency_stop", reason) ?? 0;
     return { aborted, rejected };
   }
 

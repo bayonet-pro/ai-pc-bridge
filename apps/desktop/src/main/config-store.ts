@@ -8,12 +8,16 @@ export interface DesktopConfig {
   mode: PermissionMode;
   whitelist: string[];
   emergencyAccelerator: string;
+  gatewayPort: number | null;
+  gatewayToken: string | null;
 }
 
 export const DEFAULT_CONFIG: DesktopConfig = {
   mode: "assist",
   whitelist: [],
   emergencyAccelerator: DEFAULT_EMERGENCY_ACCELERATOR,
+  gatewayPort: null,
+  gatewayToken: null,
 };
 
 const MODES: readonly PermissionMode[] = ["readonly", "assist", "auto"];
@@ -55,7 +59,18 @@ export function normalizeConfig(raw: unknown): DesktopConfig {
     typeof record.emergencyAccelerator === "string"
       ? resolveAccelerator(record.emergencyAccelerator)
       : DEFAULT_CONFIG.emergencyAccelerator;
-  return { mode, whitelist, emergencyAccelerator };
+  const gatewayPort =
+    typeof record.gatewayPort === "number" &&
+    Number.isInteger(record.gatewayPort) &&
+    record.gatewayPort > 0 &&
+    record.gatewayPort <= 65535
+      ? record.gatewayPort
+      : null;
+  const gatewayToken =
+    typeof record.gatewayToken === "string" && /^[0-9a-f]{32,}$/i.test(record.gatewayToken.trim())
+      ? record.gatewayToken.trim()
+      : null;
+  return { mode, whitelist, emergencyAccelerator, gatewayPort, gatewayToken };
 }
 
 export class ConfigStore {
@@ -83,7 +98,10 @@ export class ConfigStore {
   async save(config: DesktopConfig): Promise<DesktopConfig> {
     const normalized = normalizeConfig(config);
     await mkdir(path.dirname(this.filePath), { recursive: true });
-    await writeFile(this.filePath, `${JSON.stringify(normalized, null, 2)}\n`, "utf8");
+    await writeFile(this.filePath, `${JSON.stringify(normalized, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
     this.cache = normalized;
     return { ...normalized, whitelist: [...normalized.whitelist] };
   }

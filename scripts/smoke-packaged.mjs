@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -54,10 +54,15 @@ async function countSidecarProcesses() {
   return Number.parseInt(result.stdout.trim(), 10) || 0;
 }
 
-const exeCandidates = [
-  path.join(rootDir, "release", "win-unpacked", "AI PC Bridge.exe"),
-  path.join(rootDir, "release", "build", "win-unpacked", "AI PC Bridge.exe"),
-];
+const releaseRoot = path.join(rootDir, "release");
+const outDirs = existsSync(releaseRoot)
+  ? readdirSync(releaseRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith("out-"))
+      .map((entry) => entry.name)
+  : [];
+const exeCandidates = ["", "build", "bundle", "dist", ...outDirs].map((dir) =>
+  path.join(releaseRoot, dir, "win-unpacked", "AI PC Bridge.exe"),
+);
 const freshest = exeCandidates
   .filter((candidate) => existsSync(candidate))
   .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs);

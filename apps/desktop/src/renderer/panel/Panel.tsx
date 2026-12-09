@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PERMISSION_MODE_LABELS } from "@ai-pc-bridge/shared";
 import type { PermissionMode } from "@ai-pc-bridge/shared";
 import type { ActionResult, DesktopSnapshot } from "../../shared/ipc";
@@ -28,6 +28,14 @@ interface PanelProps {
 export function Panel({ snapshot }: PanelProps) {
   const [message, setMessage] = useState<string>("");
   const [tab, setTab] = useState<"steps" | "audit">("steps");
+
+  useEffect(() => {
+    if (message === "") {
+      return;
+    }
+    const timer = setTimeout(() => setMessage(""), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
 
   const report = (result: ActionResult, fallback: string): void => {
     setMessage(result.ok ? (result.message ?? fallback) : `失败：${result.message ?? "未知错误"}`);
@@ -72,6 +80,12 @@ export function Panel({ snapshot }: PanelProps) {
           )}
         </div>
       </header>
+
+      {message ? (
+        <p className="message toast" role="status" aria-live="polite">
+          {message}
+        </p>
+      ) : null}
 
       <section className="card">
         <h2>权限档位</h2>
@@ -119,6 +133,17 @@ export function Panel({ snapshot }: PanelProps) {
           >
             一键复制配对 Token
           </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!snapshot.token}
+            onClick={() => void window.bridge.startPairing().then((r) => report(r, "自动配对窗口已开启"))}
+          >
+            开启一键自动配对（60 秒）
+          </button>
+          <p className="hint">
+            点击后 60 秒内，在扩展弹窗点「自动配对」，端口与 Token 会自动填入，无需手动复制粘贴。
+          </p>
         </section>
 
         <section className="card">
@@ -216,7 +241,6 @@ export function Panel({ snapshot }: PanelProps) {
         >
           模拟高危审批
         </button>
-        {message ? <p className="message">{message}</p> : null}
       </section>
     </div>
   );

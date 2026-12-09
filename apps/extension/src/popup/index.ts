@@ -18,10 +18,13 @@ function requireElement<T extends Element>(selector: string): T {
 const portInput = requireElement<HTMLInputElement>("#port");
 const tokenInput = requireElement<HTMLInputElement>("#token");
 const saveButton = requireElement<HTMLButtonElement>("#save");
+const autoPairButton = requireElement<HTMLButtonElement>("#auto-pair");
 const testButton = requireElement<HTMLButtonElement>("#test");
+const disconnectButton = requireElement<HTMLButtonElement>("#disconnect");
 const clearButton = requireElement<HTMLButtonElement>("#clear");
 const statusBox = requireElement<HTMLDivElement>("#status");
 const detailBox = requireElement<HTMLDivElement>("#detail");
+const hintBox = requireElement<HTMLDivElement>("#hint");
 const messageBox = requireElement<HTMLDivElement>("#message");
 
 let portTouched = false;
@@ -44,6 +47,9 @@ function connectionLabel(status: BridgeStatus): string {
   }
   if (status.connected) {
     return "已连接";
+  }
+  if (status.disconnected) {
+    return "已断开";
   }
   return status.connecting ? "连接中…" : "未连接";
 }
@@ -70,6 +76,10 @@ function render(status: BridgeStatus): void {
     parts.push(`最近错误：${status.lastError}`);
   }
   detailBox.textContent = parts.join(" · ");
+  const rejected = status.lastError !== undefined && status.lastError.includes("1006");
+  hintBox.textContent = rejected
+    ? "连接被网关拒绝：通常是 Token 已失效。请先在桌面端控制面板点「开启一键自动配对（60 秒）」，再回到这里点上方「自动配对（推荐）」。"
+    : "";
   if (!portTouched && status.port !== null) {
     portInput.value = String(status.port);
   }
@@ -106,6 +116,78 @@ saveButton.addEventListener("click", () => {
     });
 });
 
+const PAIRING_PORT = 39217;
+const PAIRING_TIMEOUT_MS = 3_000;
+
+interface PairingPayload {
+  port: number;
+  token: string;
+}
+
+async function fetchPairing(): Promise<PairingPayload> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PAIRING_TIMEOUT_MS);
+  try {
+    const response = await fetch(`http://127.0.0.1:${PAIRING_PORT}/pair`, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`配对服务返回 ${response.status}`);
+    }
+    const payload = (await response.json()) as Partial<PairingPayload>;
+    if (
+      typeof payload.port !== "number" ||
+      !Number.isInteger(payload.port) ||
+      payload.port <= 0 ||
+      typeof payload.token !== "string" ||
+      payload.token === ""
+    ) {
+      throw new Error("配对信息格式不正确");
+    }
+    return { port: payload.port, token: payload.token };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("配对请求超时");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+autoPairButton.addEventListener("click", () => {
+  autoPairButton.disabled = true;
+  setMessage("正在查找桌面端配对窗口…");
+  void fetchPairing()
+    .then((payload) =>
+      sendToBackground<BridgeStatus>({
+        type: "popup:save-config",
+        port: payload.port,
+        token: payload.token,
+      }).then((response) => {
+        const failure = response as unknown as SimpleResponse;
+        if (failure.ok === false) {
+          setMessage(failure.error ?? "自动配对失败", true);
+          return;
+        }
+        portTouched = false;
+        tokenInput.value = "";
+        render(response);
+        setMessage(`自动配对成功：端口 ${payload.port}，正在连接本地网关…`);
+      }),
+    )
+    .catch((error: unknown) => {
+      setMessage(
+        `未发现配对窗口（${errorText(error)}）：请先在桌面端控制面板点「开启一键自动配对（60 秒）」，再回到这里重试。`,
+        true,
+      );
+    })
+    .finally(() => {
+      autoPairButton.disabled = false;
+    });
+});
+
 testButton.addEventListener("click", () => {
   const port = Number(portInput.value);
   const token = tokenInput.value;
@@ -123,6 +205,17 @@ testButton.addEventListener("click", () => {
     })
     .catch((error: unknown) => {
       setMessage(`测试失败：${errorText(error)}`, true);
+    });
+});
+
+disconnectButton.addEventListener("click", () => {
+  void sendToBackground<BridgeStatus>({ type: "popup:stop-connection" })
+    .then((response) => {
+      setMessage("已断开，不再自动重连");
+      render(response);
+    })
+    .catch((error: unknown) => {
+      setMessage(`断开失败：${errorText(error)}`, true);
     });
 });
 

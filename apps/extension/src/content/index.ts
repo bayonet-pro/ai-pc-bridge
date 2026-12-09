@@ -18,7 +18,13 @@ const SETTLE_MS = 800;
 const SCAN_INTERVAL_MS = 1_000;
 const STATUS_POLL_MS = 5_000;
 const RETRY_COOLDOWN_MS = 5_000;
-const SUBMIT_DELAY_MS = 150;
+const SUBMIT_DELAY_MS: [number, number] = [1_500, 3_500];
+const SEND_VERIFY_MS: [number, number] = [1_800, 3_000];
+const SEND_RETRY_DELAYS: Array<[number, number]> = [
+  [8_000, 12_000],
+  [18_000, 25_000],
+];
+const MIN_SEND_GAP_MS: [number, number] = [8_000, 15_000];
 
 const SKIP_LABELS: Record<string, string> = {
   invalid: "指令块无法解析",
@@ -31,6 +37,10 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     window.setTimeout(resolve, ms);
   });
+}
+
+function randomBetween(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
 }
 
 function isNode(value: unknown): value is Node {
@@ -51,6 +61,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
   let status: BridgeStatus | null = null;
   let busy = false;
   let blockedUntil = 0;
+  let lastSendAt = 0;
   let lastConversation = adapter.conversationId();
   let scanTimer: number | null = null;
 
@@ -107,7 +118,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
         ui.notify(response.error ?? "无法生成工具引导词", "error");
         return;
       }
-      if (!adapter.fillInput(response.prompt)) {
+      if (!(await adapter.fillInput(response.prompt))) {
         ui.notify("未找到输入框，请手动粘贴", "warn");
         return;
       }
@@ -148,17 +159,31 @@ async function start(adapter: SiteAdapter): Promise<void> {
 
   async function sendResult(response: HandleMessageResponse): Promise<void> {
     const message = buildResultMessage(response.executed);
-    if (!adapter.fillInput(message)) {
-      ui.notify("未找到输入框，无法自动回填结果", "warn");
-      return;
+    const sinceLast = Date.now() - lastSendAt;
+    const minGap = randomBetween(MIN_SEND_GAP_MS[0], MIN_SEND_GAP_MS[1]);
+    if (sinceLast < minGap) {
+      await delay(minGap - sinceLast);
     }
-    await delay(SUBMIT_DELAY_MS);
-    if (!adapter.submitInput()) {
-      await delay(SUBMIT_DELAY_MS);
-      if (!adapter.submitInput()) {
-        ui.notify("未找到发送按钮，请手动发送结果", "warn");
+    for (let attempt = 0; attempt <= SEND_RETRY_DELAYS.length; attempt += 1) {
+      if (!(await adapter.fillInput(message))) {
+        ui.notify("未找到输入框，无法自动回填结果", "warn");
+        return;
       }
+      await delay(randomBetween(SUBMIT_DELAY_MS[0], SUBMIT_DELAY_MS[1]));
+      adapter.submitInput();
+      lastSendAt = Date.now();
+      await delay(randomBetween(SEND_VERIFY_MS[0], SEND_VERIFY_MS[1]));
+      if (adapter.inputText().trim() === "") {
+        return;
+      }
+      const wait = SEND_RETRY_DELAYS[attempt];
+      if (wait === undefined) {
+        break;
+      }
+      ui.notify("发送被站点限流，正在等待重试…", "warn");
+      await delay(randomBetween(wait[0], wait[1]));
     }
+    ui.notify("自动发送被站点限流，结果已填入输入框，请稍后手动发送", "warn");
   }
 
   async function scan(): Promise<void> {
@@ -166,7 +191,7 @@ async function start(adapter: SiteAdapter): Promise<void> {
       return;
     }
     const current = status;
-    if (current === null || !current.enabled || current.paused) {
+    if (current === null || !current.enabled || current.paused || current.disconnected) {
       return;
     }
     const conversation = adapter.conversationId();

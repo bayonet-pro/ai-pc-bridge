@@ -11,6 +11,7 @@ import {
   detectGenerating,
   extractMessageText,
   fillInput,
+  humanType,
   readConversationId,
   submitInput,
 } from "./dom.js";
@@ -136,6 +137,18 @@ describe("输入框填值与发送", () => {
     expect(fillInput(editor, "新内容")).toBe(true);
     expect(editor.textContent).toBe("新内容");
     expect(inputEvents).toBe(1);
+  });
+
+  it("humanType 模拟逐段输入并派发 input 事件", async () => {
+    document.body.innerHTML = `<textarea id="mock-input"></textarea>`;
+    const input = document.getElementById("mock-input") as HTMLTextAreaElement;
+    let inputEvents = 0;
+    input.addEventListener("input", () => {
+      inputEvents += 1;
+    });
+    expect(await humanType(input, "你好，世界")).toBe(true);
+    expect(input.value).toBe("你好，世界");
+    expect(inputEvents).toBeGreaterThan(1);
   });
 
   it("优先点击发送按钮", () => {

@@ -287,10 +287,15 @@ export class DesktopSidecar {
         return;
       }
       const tail = this.stderrTail.trim();
+      const missingDependency =
+        tail.includes("No module named 'uiautomation'") || tail.includes("No module named 'PIL'");
+      const hint = missingDependency
+        ? "（本机 Python 缺少侧车依赖：请用 sidecars/win-uia/.venv 解释器，或执行 python -m pip install -r sidecars/win-uia/requirements.txt；打包版请使用内置 uia_bridge.exe）"
+        : "";
       this.handleChildLoss(
         `桌面侧车已退出（code=${code ?? "null"}, signal=${signal ?? "null"}）${
           tail === "" ? "" : `：${tail}`
-        }`,
+        }${hint}`,
       );
     });
     child.stdin.on("error", () => {

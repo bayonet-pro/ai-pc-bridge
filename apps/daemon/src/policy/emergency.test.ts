@@ -65,4 +65,13 @@ describe("EmergencyController 全局急停", () => {
     expect(second.aborted).toBe(0);
     expect(scope.signal.aborted).toBe(true);
   });
+
+  it("releaseScope 释放正常结束的作用域避免残留", () => {
+    const controller = new EmergencyController();
+    const scope = controller.createScope();
+    controller.releaseScope(scope);
+    const result = controller.trigger();
+    expect(result.aborted).toBe(0);
+    expect(scope.signal.aborted).toBe(false);
+  });
 });

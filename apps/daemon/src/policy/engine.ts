@@ -153,9 +153,6 @@ export class PolicyEngine {
     }
 
     if (mode === "assist") {
-      if (descriptor.readOnly) {
-        return { ...base, action: "allow", reason: `帮我干活模式放行只读工具 ${descriptor.name}` };
-      }
       if (redLine) {
         return {
           ...base,
@@ -169,6 +166,9 @@ export class PolicyEngine {
             `红线操作：${redLineTags.join(", ") || descriptor.actionType}`,
           ),
         };
+      }
+      if (descriptor.readOnly) {
+        return { ...base, action: "allow", reason: `帮我干活模式放行只读工具 ${descriptor.name}` };
       }
       if (descriptor.name === "shell_run") {
         return {

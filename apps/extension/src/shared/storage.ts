@@ -13,6 +13,7 @@ export interface BridgeConfig {
 
 export interface UiState {
   enabled: boolean;
+  disconnected: boolean;
 }
 
 export function normalizeConfig(value: unknown): BridgeConfig | null {
@@ -33,9 +34,10 @@ export function normalizeConfig(value: unknown): BridgeConfig | null {
 
 export function normalizeUiState(value: unknown): UiState {
   if (typeof value !== "object" || value === null) {
-    return { enabled: false };
+    return { enabled: false, disconnected: false };
   }
-  return { enabled: (value as Partial<UiState>).enabled === true };
+  const record = value as Partial<UiState>;
+  return { enabled: record.enabled === true, disconnected: record.disconnected === true };
 }
 
 export function createChromeStorage(area: chrome.storage.StorageArea): KeyValueStorage {

@@ -27,6 +27,8 @@ export interface DaemonHostOptions {
   whitelist: string[];
   mode: PermissionMode;
   runtimeFile: string;
+  port?: number;
+  token?: string;
   onLog?: (line: string) => void;
   onExit?: (code: number | null) => void;
 }
@@ -107,6 +109,8 @@ export class DaemonHost {
         AI_PC_BRIDGE_WHITELIST: this.options.whitelist.join(path.delimiter),
         AI_PC_BRIDGE_MODE: this.options.mode,
         AI_PC_BRIDGE_RUNTIME_FILE: this.options.runtimeFile,
+        ...(this.options.port !== undefined ? { AI_PC_BRIDGE_PORT: String(this.options.port) } : {}),
+        ...(this.options.token !== undefined ? { AI_PC_BRIDGE_TOKEN: this.options.token } : {}),
         ...resolveSidecarExeEnv(),
       },
       stdio: ["ignore", "pipe", "pipe"],

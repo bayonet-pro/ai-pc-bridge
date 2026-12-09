@@ -146,6 +146,7 @@ export const IPC_CHANNELS = {
   emergencyStop: "desktop:emergency-stop",
   emergencyReset: "desktop:emergency-reset",
   copyToken: "desktop:copy-token",
+  startPairing: "desktop:start-pairing",
   simulateApproval: "desktop:simulate-approval",
   refreshAudit: "desktop:refresh-audit",
   snapshot: "desktop:snapshot",
@@ -165,6 +166,7 @@ export interface DesktopApi {
   emergencyStop: () => Promise<ActionResult>;
   emergencyReset: () => Promise<ActionResult>;
   copyToken: () => Promise<ActionResult>;
+  startPairing: () => Promise<ActionResult>;
   simulateApproval: () => Promise<ActionResult>;
   refreshAudit: () => Promise<ActionResult>;
 }

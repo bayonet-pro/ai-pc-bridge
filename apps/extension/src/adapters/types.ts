@@ -8,7 +8,8 @@ export interface SiteAdapter {
   messageText(element: Element): string;
   isGenerating(): boolean;
   inputElement(): HTMLElement | null;
-  fillInput(text: string): boolean;
+  fillInput(text: string): boolean | Promise<boolean>;
+  inputText(): string;
   submitInput(): boolean;
 }
 

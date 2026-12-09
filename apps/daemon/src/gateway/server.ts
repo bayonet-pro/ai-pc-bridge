@@ -532,10 +532,13 @@ export class LocalGateway implements Gateway {
     }, 30);
   }
 
-  private createContext(ids: { callId?: string; chainId?: string; stepId?: string } = {}): ToolContext {
+  private createContext(
+    ids: { callId?: string; chainId?: string; stepId?: string; signal?: AbortSignal } = {},
+  ): ToolContext {
     return createToolContext([...this.whitelistState], {
       snapshotDir: this.options.snapshotDir,
       deniedPaths: this.options.deniedPaths,
+      signal: ids.signal,
       enforcement: {
         policy: this.safety.policy,
         approvals: this.safety.approvals,
@@ -606,10 +609,15 @@ export class LocalGateway implements Gateway {
   private async callTool(input: z.infer<typeof ToolCallBody>): Promise<{ callId: string; result: ToolSuccess }> {
     const callId = input.callId ?? `call-${randomUUID().slice(0, 8)}`;
     const stepId = "single";
+    const scope = this.safety.emergency.createScope();
     this.activeSteps.set(callId, { taskId: callId, stepId, tool: input.tool });
     this.emitStep({ taskId: callId, stepId, tool: input.tool, status: "running" });
     try {
-      const result = await executeTool(input.tool, input.args ?? {}, this.createContext({ callId }));
+      const result = await executeTool(
+        input.tool,
+        input.args ?? {},
+        this.createContext({ callId, signal: scope.signal }),
+      );
       this.emitStep({
         taskId: callId,
         stepId,
@@ -630,6 +638,7 @@ export class LocalGateway implements Gateway {
       });
       throw bridgeError;
     } finally {
+      this.safety.emergency.releaseScope(scope);
       this.activeSteps.delete(callId);
     }
   }
@@ -637,13 +646,18 @@ export class LocalGateway implements Gateway {
   private async runChainRequest(input: z.infer<typeof ChainBody>): Promise<ChainRunResult> {
     const taskId = `task-${randomUUID().slice(0, 8)}`;
     const scope = this.safety.emergency.createScope();
-    const context = this.createContext({ callId: taskId });
-    return runChain(input.steps as ChainStepDefinition[], { ...context, signal: scope.signal }, {
-      compact: input.compact,
-      onStep: (update) => {
-        this.emitChainStep(taskId, update);
-      },
-    });
+    try {
+      const context = this.createContext({ callId: taskId, signal: scope.signal });
+      return await runChain(input.steps as ChainStepDefinition[], context, {
+        compact: input.compact,
+        signal: scope.signal,
+        onStep: (update) => {
+          this.emitChainStep(taskId, update);
+        },
+      });
+    } finally {
+      this.safety.emergency.releaseScope(scope);
+    }
   }
 
   private async dispatch(method: string, params: unknown): Promise<unknown> {

@@ -10,15 +10,17 @@ import {
   ipcMain,
   nativeImage,
 } from "electron";
+import { randomBytes } from "node:crypto";
 import type { PermissionMode } from "@ai-pc-bridge/shared";
 import { IPC_CHANNELS } from "../shared/ipc.js";
 import type { ActionResult, DesktopSnapshot, GatewayEventPayload } from "../shared/ipc.js";
-import { ConfigStore } from "./config-store.js";
+import { ConfigStore, DEFAULT_CONFIG } from "./config-store.js";
 import type { DesktopConfig } from "./config-store.js";
 import { DaemonHost, defaultRuntimeFilePath } from "./daemon-host.js";
 import { GatewayClient } from "./gateway-client.js";
 import { registerEmergencyHotkey } from "./hotkey.js";
 import { createIconPng } from "./icons.js";
+import { closePairingWindow, openPairingWindow } from "./pairing.js";
 import { DesktopStore } from "./state.js";
 import { buildTrayMenu, trayTooltip } from "./tray.js";
 import { createApprovalWindow, createMainWindow, positionBottomRight } from "./windows.js";
@@ -30,7 +32,7 @@ const APP_USER_MODEL_ID = "com.aipcbridge.desktop";
 app.setAppUserModelId(APP_USER_MODEL_ID);
 
 const configStore = new ConfigStore();
-let settings: DesktopConfig = { mode: "assist", whitelist: [], emergencyAccelerator: "" };
+let settings: DesktopConfig = { ...DEFAULT_CONFIG, whitelist: [] };
 let store: DesktopStore;
 let tray: Tray | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -161,29 +163,54 @@ async function startGateway(): Promise<void> {
   }
   store.patch({ status: "connecting", statusMessage: "正在启动本地网关…" });
   broadcast();
+  if (settings.gatewayToken === null) {
+    settings = await configStore.update({ gatewayToken: randomBytes(32).toString("hex") });
+  }
+  const token = settings.gatewayToken ?? undefined;
   const runtimeFile = defaultRuntimeFilePath();
-  host = new DaemonHost({
-    whitelist: settings.whitelist,
-    mode: settings.mode,
-    runtimeFile,
-    onLog: (line) => {
-      if (line !== "") {
-        console.log(`[daemon] ${line}`);
-      }
-    },
-    onExit: () => {
-      host = null;
-      client?.close();
-      client = null;
-      if (!isQuitting) {
-        store.patch({ status: "disconnected", statusMessage: "本地网关已退出" });
-        broadcast();
-      }
-    },
-  });
+  const spawnHost = (port: number | undefined): DaemonHost => {
+    host = new DaemonHost({
+      whitelist: settings.whitelist,
+      mode: settings.mode,
+      runtimeFile,
+      port,
+      token,
+      onLog: (line) => {
+        if (line !== "") {
+          console.log(`[daemon] ${line}`);
+        }
+      },
+      onExit: () => {
+        host = null;
+        client?.close();
+        client = null;
+        if (!isQuitting) {
+          store.patch({ status: "disconnected", statusMessage: "本地网关已退出" });
+          broadcast();
+        }
+      },
+    });
+    return host;
+  };
 
   try {
-    const info = await host.start();
+    let info;
+    let current: DaemonHost | null = null;
+    try {
+      current = spawnHost(settings.gatewayPort ?? undefined);
+      info = await current.start();
+    } catch (error) {
+      if (settings.gatewayPort === null) {
+        throw error;
+      }
+      current?.kill();
+      host = null;
+      store.patch({ statusMessage: "固定端口被占用，改用随机端口重试…" });
+      info = await spawnHost(undefined).start();
+    }
+    if (settings.gatewayPort !== info.port) {
+      settings = await configStore.update({ gatewayPort: info.port, gatewayToken: info.token });
+    }
     store.patch({
       runtime: { port: info.port, pid: info.pid },
       token: info.token,
@@ -357,6 +384,7 @@ async function quitApp(): Promise<void> {
     client = null;
     host?.kill();
     host = null;
+    closePairingWindow();
     globalShortcut.unregisterAll();
     if (broadcastTimer) {
       clearTimeout(broadcastTimer);
@@ -401,13 +429,31 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC_CHANNELS.emergencyStop, () => emergencyStop("主面板触发急停"));
   ipcMain.handle(IPC_CHANNELS.emergencyReset, () => emergencyReset());
-  ipcMain.handle(IPC_CHANNELS.copyToken, () => {
+  ipcMain.handle(IPC_CHANNELS.copyToken, async () => {
     const token = snapshot().token;
     if (!token) {
       return { ok: false, message: "网关未启动，暂无配对 Token" } satisfies ActionResult;
     }
     clipboard.writeText(token);
+    if ((await clipboard.readText()) !== token) {
+      return { ok: false, message: "写入剪贴板失败，请检查剪贴板权限后重试" } satisfies ActionResult;
+    }
     return { ok: true, message: "配对 Token 已复制到剪贴板" } satisfies ActionResult;
+  });
+  ipcMain.handle(IPC_CHANNELS.startPairing, async () => {
+    const result = await openPairingWindow(() => {
+      const current = snapshot();
+      return current.runtime && current.token
+        ? { port: current.runtime.port, token: current.token }
+        : null;
+    });
+    if (!result.ok) {
+      return { ok: false, message: result.message } satisfies ActionResult;
+    }
+    return {
+      ok: true,
+      message: "自动配对窗口已开启（60 秒）：请在扩展弹窗点「自动配对」",
+    } satisfies ActionResult;
   });
   ipcMain.handle(IPC_CHANNELS.simulateApproval, () => simulateApproval());
   ipcMain.handle(IPC_CHANNELS.refreshAudit, () => refreshAudit());

@@ -48,6 +48,7 @@ const relay = new RelayController({ store: relayStore, execute: executeTool });
 let config: BridgeConfig | null = null;
 let client: GatewayClient | null = null;
 let enabled = false;
+let disconnected = false;
 const snapshot: GatewaySnapshot = { mode: null, emergency: false, tools: [], whitelist: [] };
 let ready: Promise<void> | null = null;
 
@@ -238,6 +239,7 @@ function buildStatus(): BridgeStatus {
     port: config?.port ?? null,
     connected: client?.isConnected() ?? false,
     connecting: status?.state === "connecting" || status?.state === "reconnecting",
+    disconnected,
     mode: snapshot.mode,
     emergency: snapshot.emergency,
     enabled,
@@ -379,7 +381,13 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       return buildStatus();
     case "bridge:set-enabled": {
       enabled = message.enabled === true;
-      await saveUiState(storage, { enabled });
+      if (enabled && disconnected) {
+        disconnected = false;
+        if (config !== null) {
+          ensureClient().start();
+        }
+      }
+      await saveUiState(storage, { enabled, disconnected });
       void broadcastStatus();
       return buildStatus();
     }
@@ -393,6 +401,12 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       const text = typeof message.text === "string" ? message.text : "";
       if (config === null) {
         return emptyOutcome("尚未配对：请先在扩展弹窗中填写本地网关端口与 Token", conversation);
+      }
+      if (disconnected) {
+        return emptyOutcome(
+          "已断开本地网关连接：请在扩展弹窗点「保存并连接」或重新自动配对后再试",
+          conversation,
+        );
       }
       if (!enabled) {
         return emptyOutcome("本机桥梁未启用", conversation);
@@ -445,9 +459,18 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       }
       config = next;
       await saveConfig(storage, next);
+      disconnected = false;
+      await saveUiState(storage, { enabled, disconnected });
       const active = ensureClient();
       active.updateConfig(next);
       active.start();
+      void broadcastStatus();
+      return buildStatus();
+    }
+    case "popup:stop-connection": {
+      disconnected = true;
+      client?.stop();
+      await saveUiState(storage, { enabled, disconnected });
       void broadcastStatus();
       return buildStatus();
     }
@@ -472,6 +495,7 @@ const REQUEST_TYPES = new Set<string>([
   "bridge:emergency-stop",
   "popup:get-status",
   "popup:save-config",
+  "popup:stop-connection",
   "popup:test-connection",
   "popup:clear-ledger",
 ]);
@@ -503,10 +527,12 @@ function isAutomationEvent(value: unknown): value is AutomationEventMessage {
 
 async function init(): Promise<void> {
   await relayStore.load();
+  const ui = await loadUiState(storage);
   config = await loadConfig(storage);
-  enabled = (await loadUiState(storage)).enabled;
+  enabled = ui.enabled;
+  disconnected = ui.disconnected;
   await tabRegistry.load();
-  if (config !== null) {
+  if (config !== null && !disconnected) {
     ensureClient().start();
   }
 }
@@ -557,7 +583,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     return;
   }
   void ensureReady().then(() => {
-    if (config !== null) {
+    if (config !== null && !disconnected) {
       ensureClient().start();
     }
   });

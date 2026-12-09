@@ -122,9 +122,17 @@ async function main() {
   } else {
     const pyiRoot = path.join(releaseDir, ".pyinstaller");
     await mkdir(pyiRoot, { recursive: true });
+    const pyiPython = process.env.PYTHON ?? "python";
+    // PyInstaller 只在构建环境的 site-packages 里打包依赖；缺库时会静默产出坏 exe，必须前置检查
+    await run(
+      "  检查 Python 依赖",
+      pyiPython,
+      ["-c", "import uiautomation, PIL; print('uiautomation', uiautomation.VERSION)"],
+      { cwd: rootDir },
+    );
     await run(
       "  PyInstaller",
-      process.env.PYTHON ?? "python",
+      pyiPython,
       [
         "-m",
         "PyInstaller",
@@ -221,18 +229,32 @@ async function main() {
     );
   };
   let outputDir = releaseDir;
-  try {
-    await buildInto(releaseDir);
-  } catch (error) {
-    console.warn(
-      `\n[package:win] 标准输出目录被占用（${error instanceof Error ? error.message : String(error)}），回退到 ${path.join(releaseDir, "build")}`,
-    );
-    console.warn("通常是编辑器/杀软持有旧产物句柄；关闭占用程序后重新打包即可恢复标准路径。");
-    outputDir = path.join(releaseDir, "build");
-    await buildInto(outputDir);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  // 编辑器/索引器常把上一轮的 default_app.asar 句柄留住，固定目录会反复 EBUSY；
+  // 最后兜底到本轮时间戳目录，保证总能产出，历史目录可手动清理
+  const fallbackDirs = [
+    path.join(releaseDir, "build"),
+    path.join(releaseDir, "bundle"),
+    path.join(releaseDir, "dist"),
+    path.join(releaseDir, `out-${stamp}`),
+  ];
+  for (const dir of [releaseDir, ...fallbackDirs]) {
+    try {
+      await buildInto(dir);
+      outputDir = dir;
+      break;
+    } catch (error) {
+      if (dir === fallbackDirs[fallbackDirs.length - 1]) {
+        throw error;
+      }
+      console.warn(
+        `\n[package:win] 输出目录被占用（${error instanceof Error ? error.message : String(error)}），回退到 ${fallbackDirs[fallbackDirs.indexOf(dir) + 1]}`,
+      );
+      console.warn("通常是编辑器/杀软持有旧产物句柄；关闭占用程序后重新打包即可恢复标准路径。");
+    }
   }
 
-  const candidates = [outputDir, releaseDir, path.join(releaseDir, "build")];
+  const candidates = [outputDir, releaseDir, ...fallbackDirs];
   const findArtifact = (name) => candidates.map((dir) => path.join(dir, name)).find(existsSync) ?? null;
   const installer = findArtifact(`AI-PC-Bridge-Setup-${desktopPkg.version}.exe`);
   const unpacked = findArtifact(path.join("win-unpacked", "AI PC Bridge.exe"));

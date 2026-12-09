@@ -1,5 +1,7 @@
 # AI PC Bridge
 
+简体中文 | [English](./README.en.md)
+
 让网页端 AI 安全操作本地 Windows 电脑的桥接系统。网页 AI 通过 Chrome 扩展把意图交给本地守护进程（daemon），daemon 在严格的目录白名单、三档权限与高危审批之下执行文件、终端、网页与桌面控件操作，并由 Electron 桌面托盘实时展示与一键急停。
 
 ```
@@ -57,7 +59,7 @@ ai-pc-bridge/
 - **审批挂起**：审批期间调用异步等待，支持「允许一次 / 拒绝 / 我来接管」，超时与急停都会拒绝。
 - **全局急停**：`Ctrl+Shift+X`（可配置）。立即拒绝挂起审批、中止正在运行的串联与子进程、关闭桌面侧车。
 - **审计日志**：仅落盘本地（默认 `~/.ai-pc-bridge/`），敏感字段脱敏。
-- **本地网关**：仅监听 `127.0.0.1`，随机端口与随机 Token（`~/.ai-pc-bridge/runtime.json`，权限 0600），HTTP/WS 全部校验 Token 与 Origin。
+- **本地网关**：仅监听 `127.0.0.1`，随机端口与随机 Token（`~/.ai-pc-bridge/runtime.json`，权限 0600），桌面端持久化端口与 Token 后重启复用；HTTP/WS 全部校验 Token 与 Origin。
 
 ## 本地开发
 
@@ -77,9 +79,12 @@ pnpm test            # 全仓单元测试（Vitest）
 pnpm --filter @ai-pc-bridge/desktop dev
 ```
 
-首次使用：托盘图标 → 打开控制面板 → 添加 1 个以上授权文件夹（白名单）→ 自动拉起本地网关。复制配对 Token 供扩展连接。
+首次使用：托盘图标 → 打开控制面板 → 添加 1 个以上授权文件夹（白名单）→ 自动拉起本地网关。网关端口与 Token 会持久化到配置文件，重启后自动复用。
 
-安装扩展：Chrome → `chrome://extensions` → 开启开发者模式 → 「加载已解压的扩展程序」→ 选择 `apps/extension/dist`。在弹出的扩展选项中粘贴 Token。
+安装扩展：Chrome → `chrome://extensions` → 开启开发者模式 → 「加载已解压的扩展程序」→ 选择 `apps/extension/dist`（或解压 `release/ai-pc-bridge-extension-*.zip`）。连接方式二选一：
+
+- **一键自动配对（推荐）**：面板点「开启一键自动配对（60 秒）」→ 60 秒内打开扩展弹窗点「自动配对（推荐）」，端口与 Token 自动填入并连接。
+- **手动**：复制配对 Token，粘贴到扩展弹窗的 Token 输入框后点「保存并连接」。
 
 Python 侧车（开发期）：daemon 自动查找 `sidecars/win-uia/uia_bridge.py`，使用 `python` 或同级 `.venv` 解释器拉起；也可用 `PC_BRIDGE_UIA_EXE` / `PC_BRIDGE_UIA_SCRIPT` / `PC_BRIDGE_UIA_PYTHON` 指定路径。
 
@@ -107,6 +112,8 @@ pnpm package:win
 
 产物统一输出到 `release/`（已 gitignore）：
 
+> 若上一次产物的 `default_app.asar` 被编辑器/索引器占用（Windows EBUSY），脚本会依次回退到 `release/build`、`release/bundle`、`release/dist`，最后落到本轮时间戳目录 `release/out-<时间戳>/`；`smoke:win` 会自动识别最新产物，历史回退目录可手动清理。
+
 | 产物 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | NSIS 安装包 | `release/AI-PC-Bridge-Setup-<version>.exe` | x64，可选安装目录，创建开始菜单/桌面快捷方式 |
@@ -130,7 +137,7 @@ pnpm smoke:win
 
 1. 在干净 Windows 10/11 x64 上安装 `AI-PC-Bridge-Setup-*.exe`（或直接运行 `win-unpacked`）。
 2. 托盘出现后打开面板，添加授权目录，确认状态为「已连接」。
-3. Chrome 加载扩展 zip 解压目录并粘贴 Token；在 DeepSeek/ChatGPT 等页面开启「启用本机桥梁」。
+3. Chrome 加载扩展 zip 解压目录，用「一键自动配对」或手动粘贴 Token 完成配对；在 DeepSeek/ChatGPT 等页面开启「启用本机桥梁」。
 4. 下达「统计授权目录里有哪些 CSV 并汇总金额导出 Excel」，确认链路与审批弹窗行为。
 5. 触发「删除目录」「发送消息」类操作，验证拦截与审批；按 `Ctrl+Shift+X` 验证急停。
 

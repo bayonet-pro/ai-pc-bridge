@@ -9,6 +9,7 @@ export interface BridgeStatus {
   port: number | null;
   connected: boolean;
   connecting: boolean;
+  disconnected: boolean;
   mode: PermissionMode | null;
   emergency: boolean;
   enabled: boolean;
@@ -68,6 +69,7 @@ export type ExtensionRequest =
   | { type: "bridge:emergency-stop" }
   | { type: "popup:get-status" }
   | { type: "popup:save-config"; port: number; token: string }
+  | { type: "popup:stop-connection" }
   | { type: "popup:test-connection"; port: number; token: string }
   | { type: "popup:clear-ledger" };
 

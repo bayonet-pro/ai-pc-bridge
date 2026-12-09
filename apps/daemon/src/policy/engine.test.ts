@@ -199,4 +199,15 @@ describe("PolicyEngine 三档权限", () => {
     expect(engine.mode).toBe("auto");
     expect(() => engine.setMode("root" as never)).toThrowError(/无效权限档位/);
   });
+
+  it("assist 模式下只读工具附加红线标签仍需人工审批", async () => {
+    const engine = new PolicyEngine({ mode: "assist" });
+    const verdict = await engine.evaluate({
+      tool: "web_get_dom_snapshot",
+      descriptor: { name: "web_get_dom_snapshot", riskLevel: "low", readOnly: true },
+      args: {},
+      extraTags: ["payment"],
+    });
+    expect(verdict.action).toBe("approval");
+  });
 });

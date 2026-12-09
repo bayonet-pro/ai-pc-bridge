@@ -95,7 +95,16 @@ export async function fsListDir(
     if (truncated) {
       return;
     }
-    const dirents = await readdir(dir, { withFileTypes: true });
+    let dirents;
+    try {
+      dirents = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (level > 1 && (code === "EACCES" || code === "EPERM" || code === "ENOENT")) {
+        return;
+      }
+      throw error;
+    }
     dirents.sort((a, b) => a.name.localeCompare(b.name, "en"));
     for (const dirent of dirents) {
       if (entries.length >= args.maxEntries) {
@@ -210,7 +219,16 @@ export async function fsSearchFiles(
     if (truncated) {
       return;
     }
-    const dirents = await readdir(dir, { withFileTypes: true });
+    let dirents;
+    try {
+      dirents = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (depth > 1 && (code === "EACCES" || code === "EPERM" || code === "ENOENT")) {
+        return;
+      }
+      throw error;
+    }
     dirents.sort((a, b) => a.name.localeCompare(b.name, "en"));
     for (const dirent of dirents) {
       if (truncated) {
@@ -297,23 +315,26 @@ export async function fsReadText(
   }
   const readSize = Math.min(info.size, args.maxBytes);
   const buffer = Buffer.alloc(readSize);
+  let bytesRead = 0;
   if (readSize > 0) {
     const handle = await open(canonical, "r");
     try {
-      await handle.read(buffer, 0, readSize, 0);
+      const readResult = await handle.read(buffer, 0, readSize, 0);
+      bytesRead = readResult.bytesRead;
     } finally {
       await handle.close();
     }
   }
-  if (looksBinary(buffer)) {
+  const actual = buffer.subarray(0, bytesRead);
+  if (looksBinary(actual)) {
     throw new BridgeError("BINARY_FILE", `检测到二进制内容，拒绝按文本读取: ${canonical}`);
   }
-  const truncated = info.size > readSize;
+  const truncated = info.size > bytesRead;
   return {
     ok: true,
-    summary: `读取 ${readSize} 字节${truncated ? `（文件共 ${info.size} 字节，已截断）` : ""}`,
+    summary: `读取 ${bytesRead} 字节${truncated ? `（文件共 ${info.size} 字节，已截断）` : ""}`,
     truncated,
-    data: { path: canonical, content: buffer.toString("utf8"), bytes: info.size, returnedBytes: readSize },
+    data: { path: canonical, content: actual.toString("utf8"), bytes: info.size, returnedBytes: bytesRead },
     artifacts: [{ path: canonical, bytes: info.size }],
   };
 }

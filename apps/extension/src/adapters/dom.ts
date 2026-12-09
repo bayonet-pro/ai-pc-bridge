@@ -284,6 +284,124 @@ export function fillInput(element: HTMLElement, text: string): boolean {
   return false;
 }
 
+export function readInput(element: HTMLElement): string {
+  if (isTextField(element)) {
+    return element.value;
+  }
+  if (isEditable(element)) {
+    return element.textContent ?? "";
+  }
+  return "";
+}
+
+function randomBetween(min: number, max: number): number {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function firePointer(target: HTMLElement, type: string, buttons: number): void {
+  const win = target.ownerDocument.defaultView;
+  const PointerCtor = win?.PointerEvent;
+  const event =
+    typeof PointerCtor === "function"
+      ? new PointerCtor(type, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: 0,
+          buttons,
+        })
+      : new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, buttons });
+  target.dispatchEvent(event);
+}
+
+function fireMouse(target: HTMLElement, type: string): void {
+  target.dispatchEvent(
+    new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0 }),
+  );
+}
+
+function humanFocusClick(target: HTMLElement): void {
+  firePointer(target, "pointerover", 0);
+  firePointer(target, "pointerenter", 0);
+  firePointer(target, "pointerdown", 1);
+  fireMouse(target, "mousedown");
+  target.focus();
+  firePointer(target, "pointerup", 0);
+  fireMouse(target, "mouseup");
+  fireMouse(target, "click");
+}
+
+const TYPE_CHAR_RANGE: [number, number] = [25, 70];
+const TYPE_CHUNK_RANGE: [number, number] = [35, 110];
+const TYPE_PAUSE_RANGE: [number, number] = [150, 400];
+
+export async function humanType(element: HTMLElement, text: string): Promise<boolean> {
+  const isField = isTextField(element);
+  if (!isField && !isEditable(element)) {
+    return false;
+  }
+  humanFocusClick(element);
+  await sleep(randomBetween(120, 420));
+  if (text.length === 0) {
+    return true;
+  }
+  const total = text.length;
+  // 短文本逐字输入；长文本按块输入，事件数封顶约 40 个，避免一次回填耗时过久
+  const maxEvents = total <= 80 ? total : 40;
+  const chunkSize = Math.ceil(total / maxEvents);
+  const perChunk = total <= 80 ? TYPE_CHAR_RANGE : TYPE_CHUNK_RANGE;
+  const doc = element.ownerDocument;
+  const execCommand = doc.defaultView?.document.execCommand;
+  if (isField) {
+    element.setSelectionRange(0, element.value.length);
+  } else {
+    selectAll(element);
+  }
+  for (let index = 0; index < total; index += chunkSize) {
+    const chunk = text.slice(index, index + chunkSize);
+    let inserted = false;
+    if (typeof execCommand === "function") {
+      try {
+        inserted = execCommand.call(doc, "insertText", false, chunk);
+      } catch {
+        inserted = false;
+      }
+    }
+    if (!inserted) {
+      const next = text.slice(0, Math.min(index + chunkSize, total));
+      if (isField) {
+        setNativeValue(element, next);
+      } else {
+        element.textContent = next;
+      }
+      dispatchInputEvents(element, chunk);
+    }
+    await sleep(randomBetween(perChunk[0], perChunk[1]));
+    if (Math.random() < 0.18) {
+      await sleep(randomBetween(TYPE_PAUSE_RANGE[0], TYPE_PAUSE_RANGE[1]));
+    }
+  }
+  if (readInput(element).trim() === "" && text.trim() !== "") {
+    if (isField) {
+      setNativeValue(element, text);
+    } else {
+      element.textContent = text;
+    }
+    dispatchInputEvents(element, text);
+  }
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+  return true;
+}
+
 function dispatchEnter(target: HTMLElement): boolean {
   const init: KeyboardEventInit = {
     key: "Enter",
@@ -309,9 +427,12 @@ function dispatchEnter(target: HTMLElement): boolean {
 export function submitInput(input: HTMLElement, sendSelectors: string[]): boolean {
   const button = queryFirst(input.ownerDocument, sendSelectors);
   if (button !== null && !button.hasAttribute("disabled") && button.getAttribute("aria-disabled") !== "true") {
-    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    firePointer(button, "pointerover", 0);
+    firePointer(button, "pointerdown", 1);
+    fireMouse(button, "mousedown");
+    firePointer(button, "pointerup", 0);
+    fireMouse(button, "mouseup");
     button.click();
-    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
     return true;
   }
   return dispatchEnter(input);

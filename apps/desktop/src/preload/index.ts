@@ -26,6 +26,7 @@ const api: DesktopApi = {
   emergencyStop: () => invoke<ActionResult>(IPC_CHANNELS.emergencyStop),
   emergencyReset: () => invoke<ActionResult>(IPC_CHANNELS.emergencyReset),
   copyToken: () => invoke<ActionResult>(IPC_CHANNELS.copyToken),
+  startPairing: () => invoke<ActionResult>(IPC_CHANNELS.startPairing),
   simulateApproval: () => invoke<ActionResult>(IPC_CHANNELS.simulateApproval),
   refreshAudit: () => invoke<ActionResult>(IPC_CHANNELS.refreshAudit),
 };

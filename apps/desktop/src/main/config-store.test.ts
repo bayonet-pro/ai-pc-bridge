@@ -25,12 +25,20 @@ describe("DesktopConfig", () => {
 
   it("持久化后再次启动可恢复白名单与权限档位", async () => {
     const store = await makeStore();
-    await store.save({ mode: "auto", whitelist: ["D:\\work"], emergencyAccelerator: "CommandOrControl+Shift+X" });
+    await store.save({
+      mode: "auto",
+      whitelist: ["D:\\work"],
+      emergencyAccelerator: "CommandOrControl+Shift+X",
+      gatewayPort: 47821,
+      gatewayToken: "a".repeat(64),
+    });
 
     const reopened = new ConfigStore(store.path);
     const restored = await reopened.load();
     expect(restored.mode).toBe("auto");
     expect(restored.whitelist).toEqual(["D:\\work"]);
+    expect(restored.gatewayPort).toBe(47821);
+    expect(restored.gatewayToken).toBe("a".repeat(64));
   });
 
   it("写入内容为可读 JSON", async () => {
@@ -49,5 +57,14 @@ describe("DesktopConfig", () => {
     expect(config.mode).toBe(DEFAULT_CONFIG.mode);
     expect(config.whitelist).toEqual(["D:\\a"]);
     expect(config.emergencyAccelerator).toBe("CommandOrControl+Shift+X");
+  });
+
+  it("配对端口与 Token 非法时回退为 null", () => {
+    const config = normalizeConfig({
+      gatewayPort: 70000,
+      gatewayToken: "not-hex",
+    });
+    expect(config.gatewayPort).toBeNull();
+    expect(config.gatewayToken).toBeNull();
   });
 });

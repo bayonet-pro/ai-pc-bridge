@@ -158,4 +158,25 @@ describe("ChainRunner", () => {
     expect(result.steps[0]?.status).toBe("cancelled");
     expect(result.steps[1]?.status).toBe("skipped");
   }, 20000);
+
+  it("拒绝模板变量访问原型链属性并响应 ctx.signal 中断", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const aborted = await runChain(
+      [{ id: "list", tool: "fs_list_dir", args: { path: work } }],
+      { ...ctx, signal: controller.signal },
+    );
+    expect(aborted.cancelled).toBe(true);
+    expect(aborted.steps[0]?.status).toBe("skipped");
+
+    const protoResult = await runChain(
+      [
+        { id: "list", tool: "fs_list_dir", args: { path: work } },
+        { id: "bad", tool: "fs_list_dir", args: { path: "{{list.data.constructor}}" } },
+      ],
+      ctx,
+    );
+    expect(protoResult.ok).toBe(false);
+    expect(protoResult.steps[1]?.status).toBe("failed");
+  });
 });

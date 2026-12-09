@@ -14,6 +14,7 @@ describe("buildProtocolPrompt", () => {
     expect(prompt).toContain("```pc-bridge-result");
     expect(prompt).toContain("- fs_list_dir：args");
     expect(prompt).toContain("写操作");
+    expect(prompt).toContain("最推荐的方案");
     expect(prompt).not.toContain("<pc-bridge-call>");
   });
 

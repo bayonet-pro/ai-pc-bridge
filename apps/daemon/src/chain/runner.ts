@@ -93,8 +93,11 @@ function lookupBinding(bindings: ReadonlyMap<string, unknown>, pathExpression: s
     if (typeof current !== "object") {
       throw new BridgeError("INVALID_ARGUMENT", `模板变量路径无效: {{${pathExpression}}}`);
     }
+    if (segment === "__proto__" || segment === "constructor" || segment === "prototype") {
+      throw new BridgeError("INVALID_ARGUMENT", `模板变量路径非法: {{${pathExpression}}}`);
+    }
     const record = current as Record<string, unknown>;
-    if (!(segment in record)) {
+    if (!Object.hasOwn(record, segment)) {
       throw new BridgeError("INVALID_ARGUMENT", `模板变量路径不存在: {{${pathExpression}}}`);
     }
     current = record[segment];
@@ -166,6 +169,9 @@ export async function runChain(
   const results: ChainStepResult[] = [];
   let stopped = false;
   let cancelled = false;
+  const ownScope =
+    !options.signal && !ctx.signal ? ctx.enforcement?.emergency?.createScope() : undefined;
+  const signal = options.signal ?? ctx.signal ?? ownScope?.signal;
 
   const total = steps.length;
   const record = (index: number, result: ChainStepResult): void => {
@@ -183,8 +189,9 @@ export async function runChain(
     });
   };
 
+  try {
   for (const [index, step] of steps.entries()) {
-    if (options.signal?.aborted) {
+    if (signal?.aborted) {
       cancelled = true;
     }
     if (stopped || cancelled) {
@@ -212,7 +219,7 @@ export async function runChain(
       const resolvedArgs = resolveTemplates(step.args ?? {}, bindings);
       const result = await executeTool(step.tool, resolvedArgs, {
         ...ctx,
-        signal: options.signal ?? ctx.signal,
+        signal,
         enforcement: ctx.enforcement
           ? { ...ctx.enforcement, chainId, stepId: step.id, callId: `${chainId}:${step.id}` }
           : undefined,
@@ -239,7 +246,7 @@ export async function runChain(
         error instanceof BridgeError
           ? error
           : new BridgeError("IO_ERROR", error instanceof Error ? error.message : String(error));
-      if (bridgeError.code === "ABORTED" || options.signal?.aborted) {
+      if (bridgeError.code === "ABORTED" || signal?.aborted) {
         cancelled = true;
         record(index, {
           id: step.id,
@@ -281,6 +288,11 @@ export async function runChain(
         artifactPaths: [],
         error: { code: bridgeError.code, message: bridgeError.message },
       });
+    }
+  }
+  } finally {
+    if (ownScope) {
+      ctx.enforcement?.emergency?.releaseScope(ownScope);
     }
   }
 

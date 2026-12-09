@@ -111,6 +111,9 @@ function modeLabel(status: BridgeStatus): string {
   if (status.emergency) {
     return "已急停";
   }
+  if (status.disconnected) {
+    return "已断开";
+  }
   if (status.connected) {
     return "已连接";
   }

@@ -17,9 +17,16 @@ if (whitelist.length === 0) {
 
 const mode = (process.env.AI_PC_BRIDGE_MODE ?? "assist") as PermissionMode;
 
+const portRaw = Number(process.env.AI_PC_BRIDGE_PORT ?? "");
+const port = Number.isInteger(portRaw) && portRaw > 0 && portRaw <= 65535 ? portRaw : undefined;
+const tokenEnv = (process.env.AI_PC_BRIDGE_TOKEN ?? "").trim();
+const token = tokenEnv !== "" ? tokenEnv : undefined;
+
 const gateway = await startGateway({
   whitelist,
   mode,
+  ...(port !== undefined ? { port } : {}),
+  ...(token !== undefined ? { token } : {}),
   onShutdown: () => {
     process.exit(0);
   },

@@ -1,9 +1,10 @@
 import {
   detectGenerating,
   extractMessageText,
-  fillInput as fillDomInput,
+  humanType,
   queryFirst,
   readConversationId,
+  readInput as readDomInput,
   submitInput as submitDomInput,
 } from "./dom.js";
 import type { AdapterConfig, SiteAdapter } from "./types.js";
@@ -69,9 +70,14 @@ export class DomSiteAdapter implements SiteAdapter {
     return queryFirst(document, this.config.input);
   }
 
-  fillInput(text: string): boolean {
+  fillInput(text: string): Promise<boolean> {
     const input = this.inputElement();
-    return input === null ? false : fillDomInput(input, text);
+    return input === null ? Promise.resolve(false) : humanType(input, text);
+  }
+
+  inputText(): string {
+    const input = this.inputElement();
+    return input === null ? "" : readDomInput(input);
   }
 
   submitInput(): boolean {
