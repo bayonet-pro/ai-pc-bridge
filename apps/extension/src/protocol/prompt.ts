@@ -1,9 +1,16 @@
+import type { PermissionMode } from "@ai-pc-bridge/shared";
+import { extensionLocale, t } from "../i18n.js";
 import { CALL_FENCE, RESULT_FENCE } from "./call-block.js";
 
 export interface ToolHint {
   name: string;
   riskLevel?: string;
   readOnly?: boolean;
+}
+
+export interface PromptContext {
+  mode?: PermissionMode | null;
+  whitelist?: string[];
 }
 
 const TOOL_USAGE: Record<string, string> = {
@@ -39,27 +46,143 @@ const TOOL_USAGE: Record<string, string> = {
     "{ hwnd: 数字, x: 窗口内横坐标, y: 纵坐标 }（真鼠标兜底；3 秒倒计时保护，拒绝即取消）",
 };
 
-export function buildProtocolPrompt(tools: ToolHint[]): string {
+const TOOL_USAGE_EN: Record<string, string> = {
+  fs_list_dir: "{ path?: absolute path, depth?: 1-5, extensions?: [\".csv\"], maxEntries?: number }",
+  fs_search_files:
+    "{ query: keyword, root?: absolute path, match?: \"name\"|\"content\", extensions?: [...], maxResults?: number }",
+  fs_read_text: "{ path: absolute path, maxBytes?: number }",
+  fs_write_text: "{ path: absolute path, content: text, createDirs?: boolean }",
+  office_read_excel: "{ path: absolute path, sheet?: sheet name, range?: \"A1:D20\", headerRow?: boolean }",
+  office_write_excel:
+    "{ path: absolute path, sheetName?: name, headers?: [\"column names\"], rows: [[cell values]] }",
+  office_read_pdf_text: "{ path: absolute path, maxPages?: number, maxChars?: number }",
+  shell_run: "{ command: command line, cwd?: absolute path, timeoutMs?: number }",
+  csv_aggregate: "{ files: [\"absolute paths\"], valueColumn: column name, delimiter?: \",\" }",
+  web_open_tab:
+    "{ url: \"https://…\", active?: boolean } (opens only in the “AI slots” tab group; never touches personal tabs)",
+  web_list_tabs: "{ } (lists tabId / title / URL of tabs in the “AI slots” group)",
+  web_get_dom_snapshot: "{ tabId: number, maxElements?: 1-300 } (returns e1/e2 handles, no raw HTML)",
+  web_click: "{ tabId: number, handle: \"e3\" }",
+  web_fill_input: "{ tabId: number, handle: \"e2\", text: text }",
+  web_select: "{ tabId: number, handle: \"e4\", value: option value }",
+  web_scroll:
+    "{ tabId: number, direction?: \"up\"|\"down\"|\"top\"|\"bottom\", amount?: 1-20, handle?: \"e1\" }",
+  web_upload_file:
+    "{ tabId: number, handle: \"e5\", path: absolute path inside the whitelist } (≤5MB, always requires manual approval)",
+  desktop_list_windows: "{ processName?: process name keyword } (read-only; hidden system windows filtered)",
+  desktop_inspect_controls:
+    "{ hwnd: number, maxDepth?: 1-8, maxNodes?: 1-400 } (returns c1/c2 handles and supported Patterns)",
+  desktop_invoke_control:
+    "{ hwnd: number, handle: \"c3\", action?: \"invoke\"|\"set_value\"|\"toggle\", value?: text } (does not steal the mouse; send controls in chat/email apps always require approval)",
+  desktop_screenshot: "{ hwnd: number, maxWidth?: 200-1920 } (read-only; returns a PNG artifact for fallback locating)",
+  desktop_click_at:
+    "{ hwnd: number, x: window-relative X, y: Y } (real mouse fallback; 3-second countdown, reject cancels)",
+};
+
+const MODE_DESCRIPTION: Record<PermissionMode, string> = {
+  readonly: "只看（只能读取，任何写操作都会被拒绝）",
+  assist: "帮我干活（写操作需要用户在桌面端批准后执行）",
+  auto: "完全放手（低风险操作自动执行，高风险仍需批准）",
+};
+
+const MODE_DESCRIPTION_EN: Record<PermissionMode, string> = {
+  readonly: "View only (read-only; every write is rejected)",
+  assist: "Help me (writes run only after the user approves them on the desktop)",
+  auto: "Full auto (low-risk actions run automatically; high-risk ones still need approval)",
+};
+
+function modeLine(mode: PermissionMode | null | undefined): string {
+  if (mode === null || mode === undefined) {
+    return t("未知（以桌面端显示为准）", "Unknown (see the desktop app)");
+  }
+  return t(MODE_DESCRIPTION[mode], MODE_DESCRIPTION_EN[mode]);
+}
+
+function riskNote(mode: PermissionMode | null | undefined, readOnly: boolean | undefined): string {
+  if (readOnly !== false) {
+    return "";
+  }
+  if (mode === "readonly") {
+    return t("（写操作，当前档位不可用）", " (write; unavailable in view-only mode)");
+  }
+  if (mode === "auto") {
+    return t("（写操作，高风险需批准）", " (write; high-risk ones require approval)");
+  }
+  return t("（写操作，需用户批准）", " (write; requires user approval)");
+}
+
+function whitelistLine(whitelist: string[]): string {
+  if (whitelist.length === 0) {
+    return t(
+      "授权目录：暂无（需要用户在桌面端添加后才能读写本机文件）",
+      "Authorized directories: none yet (the user must add one on the desktop before files can be accessed)",
+    );
+  }
+  const shown = whitelist.slice(0, 8).join("、");
+  const suffix = whitelist.length > 8 ? t(" 等", ", …") : "";
+  return t(
+    `授权目录：${whitelist.length} 个（${shown}${suffix}）`,
+    `Authorized directories: ${whitelist.length} (${whitelist.slice(0, 8).join(", ")}${whitelist.length > 8 ? ", …" : ""})`,
+  );
+}
+
+export function buildProtocolPrompt(tools: ToolHint[], context: PromptContext = {}): string {
+  const usageMap = extensionLocale() === "en" ? TOOL_USAGE_EN : TOOL_USAGE;
   const lines = tools.map((tool) => {
-    const usage = TOOL_USAGE[tool.name];
-    const risk = tool.readOnly === false ? "（写操作，可能需要审批）" : "";
+    const usage = usageMap[tool.name];
+    const risk = riskNote(context.mode, tool.readOnly);
     return usage ? `- ${tool.name}${risk}：args ${usage}` : `- ${tool.name}${risk}`;
   });
   return [
-    "【本机工具协议 · AI PC Bridge】",
-    "你可以调用用户本机上的工具。需要调用时，在回复中输出一个围栏代码块，语言标记必须是 " +
-      CALL_FENCE +
-      "，内容是单个 JSON 对象：",
+    t("【本机运行状态 · 非任务说明】", "[Local runtime state · informational, not a task]"),
+    t(
+      "你已通过 AI PC Bridge 接入用户本机。下面只是环境说明，让你知道当前处于什么状态、有哪些工具、能做什么；这不是任务，也没有隐含的问题需要回答。",
+      "You are connected to the user's local machine through AI PC Bridge. Everything below is environment information only: your current state, available tools, and what may be asked of you. This is not a task, and there is no hidden question to answer.",
+    ),
+    t("收到本说明后请只回复一句「已了解，等待指令」，不要调用工具，也不要开始任何任务。", "When you receive this note, reply with a single line such as “Understood; standing by.” Do not call tools and do not start any task."),
+    t("- 权限档位：", "- Permission mode: ") + modeLine(context.mode),
+    "- " + whitelistLine(context.whitelist ?? []),
+    t(
+      "- 能力范围：读写授权目录内文件、汇总表格与 CSV、读取 PDF 文本、执行命令、操作「AI 格子」标签组内的网页，以及查看/操作桌面窗口。",
+      "- Capabilities: read/write files under the authorized directories, aggregate spreadsheets and CSV, extract PDF text, run commands, drive pages in the “AI slots” tab group, and inspect/operate desktop windows.",
+    ),
+    t(`- 可用工具：${tools.length} 个`, `- Available tools: ${tools.length}`),
+    t(
+      "当用户在后面对话中明确下达需要本机能力的任务时，再按下面的协议发起调用；没有任务时保持待命。",
+      "When a later message asks for something that needs local capabilities, use the protocol below; otherwise stay idle.",
+    ),
+    t("调用格式：在回复中输出一个围栏代码块，语言标记必须是 ", "Call format: emit one fenced code block in your reply whose language tag is exactly ")
+      + CALL_FENCE
+      + t("，内容是单个 JSON 对象：", " and whose body is a single JSON object:"),
     "```" + CALL_FENCE,
     '{ "tool": "工具名", "args": { } }',
     "```",
-    "规则：",
-    "1. 一次回复最多输出 1 个调用块，且必须等上一轮结果返回后再决定下一步。",
-    "2. 调用块之外用自然语言简要说明你要做什么。",
-    "3. 收到 ```" + RESULT_FENCE + "``` 代码块即为真实执行结果，请据此继续，不要复述原始 JSON。",
-    "4. 不要伪造结果，不要重复提交内容完全相同的调用。",
-    "5. 当任务中出现常规方案选择、参数偏好或步骤分支时，不要停下来向用户提问等待选择，请直接按你最推荐的方案继续执行并输出工具调用，仅在文字中简要说明你的选择；只有在缺少无法推断的关键信息时才向用户确认。",
-    "可用工具：",
+    t("规则：", "Rules:"),
+    t(
+      "1. 收到本说明时：不要调用任何工具、不要开始任务、不要揣测用户还没提出的问题，只回复「已了解，等待指令」。",
+      "1. On receiving this note: call no tools, start no task, and do not guess questions the user has not asked. Just reply “Understood; standing by.”",
+    ),
+    t(
+      "2. 一次回复最多输出 1 个调用块，且必须等上一轮结果返回后再决定下一步。",
+      "2. Emit at most one call block per reply, and wait for the previous result before deciding the next step.",
+    ),
+    t(
+      "3. 调用块之外用自然语言简要说明你要做什么。",
+      "3. Briefly explain in natural language what you are about to do outside the call block.",
+    ),
+    t(
+      "4. 收到 ```" + RESULT_FENCE + "``` 代码块即为真实执行结果，请据此继续，不要复述原始 JSON。",
+      "4. A ```" + RESULT_FENCE + "``` block is a real execution result; continue from it and do not restate the raw JSON.",
+    ),
+    t(
+      "5. 不要伪造结果，不要重复提交内容完全相同的调用。",
+      "5. Never fabricate results and never resubmit an identical call.",
+    ),
+    t(
+      "6. 用户明确下达任务后：遇到常规方案选择、参数偏好或步骤分支时不要停下来提问，按你最推荐的方案继续执行并输出工具调用，仅在文字中简要说明你的选择；只有缺少无法推断的关键信息时才向用户确认。",
+      "6. Once the user has given a concrete task: for routine choices, parameter preferences, or step branches do not stop to ask—proceed with your most recommended option and emit the tool call, explaining the choice briefly in text. Only ask when key information cannot be inferred.",
+    ),
+    t("可用工具：", "Tools:"),
     ...lines,
   ].join("\n");
 }

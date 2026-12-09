@@ -30,4 +30,27 @@ describe("buildProtocolPrompt", () => {
     expect(prompt).toContain("- custom_tool");
     expect(prompt).not.toContain("- custom_tool：args");
   });
+
+  it("声明为状态说明，要求模型待命而非开始执行", () => {
+    const prompt = buildProtocolPrompt(TOOLS);
+    expect(prompt).toContain("非任务说明");
+    expect(prompt).toContain("不要调用工具");
+    expect(prompt).toContain("等待指令");
+    expect(prompt).toContain("不要揣测用户还没提出的问题");
+  });
+
+  it("写入权限档位与授权目录状态", () => {
+    const prompt = buildProtocolPrompt(TOOLS, {
+      mode: "readonly",
+      whitelist: ["C:\\docs", "D:\\data"],
+    });
+    expect(prompt).toContain("只看");
+    expect(prompt).toContain("2 个");
+    expect(prompt).toContain("当前档位不可用");
+  });
+
+  it("无授权目录时给出明确提示", () => {
+    const prompt = buildProtocolPrompt(TOOLS, { mode: "assist", whitelist: [] });
+    expect(prompt).toContain("暂无");
+  });
 });

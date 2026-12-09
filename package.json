@@ -1,6 +1,6 @@
 {
   "name": "ai-pc-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Bridge between web-based AI assistants and the local PC, with a strict permission and approval model.",

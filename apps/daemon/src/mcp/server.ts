@@ -79,7 +79,7 @@ function toPayload(result: ToolSuccess): Record<string, unknown> {
 export function createMcpServer(options: McpBridgeOptions): McpServer {
   const server = new McpServer({
     name: options.name ?? "ai-pc-bridge",
-    version: options.version ?? "0.1.1",
+    version: options.version ?? "0.1.2",
   });
 
   for (const descriptor of TOOL_DEFINITIONS) {

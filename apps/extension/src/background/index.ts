@@ -453,7 +453,13 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
       if (snapshot.tools.length === 0) {
         return { ok: false, prompt: "", error: t("尚未获取到工具列表，请先连接桌面端", "Tool list not available yet; connect to the desktop app first") };
       }
-      return { ok: true, prompt: buildProtocolPrompt(snapshot.tools) };
+      return {
+        ok: true,
+        prompt: buildProtocolPrompt(snapshot.tools, {
+          mode: snapshot.mode,
+          whitelist: snapshot.whitelist,
+        }),
+      };
     }
     case "bridge:emergency-stop": {
       try {

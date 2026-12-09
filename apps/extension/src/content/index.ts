@@ -19,13 +19,15 @@ const SETTLE_MS = 800;
 const SCAN_INTERVAL_MS = 1_000;
 const STATUS_POLL_MS = 5_000;
 const RETRY_COOLDOWN_MS = 5_000;
-const SUBMIT_DELAY_MS: [number, number] = [1_500, 3_500];
-const SEND_VERIFY_MS: [number, number] = [1_800, 3_000];
+const SUBMIT_DELAY_MS: [number, number] = [3_000, 5_000];
+const SEND_VERIFY_MS: [number, number] = [3_000, 4_500];
 const SEND_RETRY_DELAYS: Array<[number, number]> = [
-  [8_000, 12_000],
-  [18_000, 25_000],
+  [25_000, 35_000],
+  [60_000, 80_000],
+  [120_000, 150_000],
 ];
-const MIN_SEND_GAP_MS: [number, number] = [8_000, 15_000];
+// 站点普遍对连续消息限流，两次自动发送之间至少留 20 秒，避免刚发完就被卡住
+const MIN_SEND_GAP_MS: [number, number] = [20_000, 35_000];
 
 const SKIP_LABELS: Record<string, string> = {
   invalid: t("指令块无法解析", "Could not parse the instruction block"),
