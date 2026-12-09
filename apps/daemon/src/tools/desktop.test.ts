@@ -178,13 +178,47 @@ describe("desktop_* 工具", () => {
     expect(result.summary).toContain("c1…c2");
   });
 
-  it("desktop_screenshot 返回 PNG 产物", async () => {
+  it("desktop_screenshot 返回 PNG 产物与图片载荷", async () => {
     const desktop = new FakeDesktop();
     const { ctx } = createHarness("assist", desktop);
     const result = await executeTool("desktop_screenshot", { hwnd: 4321 }, ctx);
     expect(result.artifacts).toHaveLength(1);
     expect(result.artifacts?.[0]).toMatchObject({ mimeType: "image/png", bytes: 8 });
     expect(result.artifacts?.[0]?.path).toMatch(/window-4321-\d+\.png$/);
+    const expected = Buffer.from("fake-png", "utf8").toString("base64");
+    expect(result.data).toMatchObject({
+      image: { mimeType: "image/png", base64: expected, sizeBytes: 8 },
+    });
+    expect(result.images).toHaveLength(1);
+    expect(result.images?.[0]).toMatchObject({ fileName: expect.stringMatching(/window-4321-\d+\.png$/) });
+    expect(result.summary).not.toContain(expected);
+  });
+
+  it("desktop_screenshot 拒绝浏览器窗口并指向 web_screenshot", async () => {
+    const desktop = new FakeDesktop({
+      window: { processName: "chrome.exe", title: "环境说明确认 - DeepSeek - Google Chrome" },
+    });
+    const { ctx } = createHarness("assist", desktop);
+    await expect(executeTool("desktop_screenshot", { hwnd: 4321 }, ctx)).rejects.toMatchObject({
+      code: "BROWSER_WINDOW",
+      message: expect.stringContaining("web_screenshot"),
+    });
+    expect(desktop.calls.some((call) => call.method === "screenshot")).toBe(false);
+  });
+
+  it("desktop_click_at 拒绝浏览器窗口，不触发审批", async () => {
+    const desktop = new FakeDesktop({
+      window: { processName: "msedge.exe", title: "AI 格子 - 生火间" },
+    });
+    const { ctx, approvals } = createHarness("auto", desktop);
+    await expect(
+      executeTool("desktop_click_at", { hwnd: 4321, x: 100, y: 20 }, ctx),
+    ).rejects.toMatchObject({
+      code: "BROWSER_WINDOW",
+      message: expect.stringContaining("web_click_at"),
+    });
+    expect(approvals.pending()).toHaveLength(0);
+    expect(desktop.calls.some((call) => call.method === "click_at")).toBe(false);
   });
 
   it("desktop_invoke_control 普通控件直接走 UIA，不移动鼠标", async () => {

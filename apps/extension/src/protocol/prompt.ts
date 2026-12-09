@@ -18,6 +18,8 @@ const TOOL_USAGE: Record<string, string> = {
   fs_search_files:
     "{ query: 关键字, root?: 绝对路径, match?: \"name\"|\"content\", extensions?: [...], maxResults?: 数字 }",
   fs_read_text: "{ path: 绝对路径, maxBytes?: 数字 }",
+  fs_read_image:
+    "{ path: 绝对路径 }（读取本地图片并自动作为附件回填；支持 png/jpg/jpeg/webp/gif，单图 ≤10MB）",
   fs_write_text: "{ path: 绝对路径, content: 文本, createDirs?: 布尔 }",
   office_read_excel: "{ path: 绝对路径, sheet?: 工作表名, range?: \"A1:D20\", headerRow?: 布尔 }",
   office_write_excel:
@@ -30,20 +32,25 @@ const TOOL_USAGE: Record<string, string> = {
   web_list_tabs: "{ }（列出「AI 格子」内标签页的 tabId / 标题 / URL）",
   web_get_dom_snapshot: "{ tabId: 数字, maxElements?: 1-300 }（返回 e1/e2 句柄，不含原始 HTML）",
   web_click: "{ tabId: 数字, handle: \"e3\" }",
+  web_click_at:
+    "{ tabId: 数字, x: 横坐标, y: 纵坐标 }（按网页可视区 CSS 像素坐标点击，用于 canvas/自绘页面；坐标取自 web_screenshot 图片，尺寸不同时按比例换算；敏感页面强制审批）",
   web_fill_input: "{ tabId: 数字, handle: \"e2\", text: 文本 }",
   web_select: "{ tabId: 数字, handle: \"e4\", value: 选项值 }",
   web_scroll:
     "{ tabId: 数字, direction?: \"up\"|\"down\"|\"top\"|\"bottom\", amount?: 1-20, handle?: \"e1\" }",
   web_upload_file:
     "{ tabId: 数字, handle: \"e5\", path: 白名单内绝对路径 }（≤5MB，强制人工审批）",
+  web_screenshot:
+    "{ tabId: 数字 }（截取格子内网页当前可见画面并自动作为附件回填；截网页请用它，不要用 desktop_screenshot）",
   desktop_list_windows: "{ processName?: 进程名关键字 }（只读，过滤隐藏系统窗口）",
   desktop_inspect_controls:
     "{ hwnd: 数字, maxDepth?: 1-8, maxNodes?: 1-400 }（返回 c1/c2 句柄与支持的 Pattern）",
   desktop_invoke_control:
     "{ hwnd: 数字, handle: \"c3\", action?: \"invoke\"|\"set_value\"|\"toggle\", value?: 文本 }（不抢鼠标；聊天/邮件软件的发送控件强制审批）",
-  desktop_screenshot: "{ hwnd: 数字, maxWidth?: 200-1920 }（只读，返回 PNG 产物用于兜底定位）",
+  desktop_screenshot:
+    "{ hwnd: 数字, maxWidth?: 200-1920 }（只读，仅用于桌面应用窗口；目标为浏览器窗口会被直接拒绝，截网页请用 web_screenshot）",
   desktop_click_at:
-    "{ hwnd: 数字, x: 窗口内横坐标, y: 纵坐标 }（真鼠标兜底；3 秒倒计时保护，拒绝即取消）",
+    "{ hwnd: 数字, x: 窗口内横坐标, y: 纵坐标 }（真鼠标兜底，仅桌面应用窗口；目标为浏览器窗口会被直接拒绝，网页请用 web_click_at）",
 };
 
 const TOOL_USAGE_EN: Record<string, string> = {
@@ -51,6 +58,8 @@ const TOOL_USAGE_EN: Record<string, string> = {
   fs_search_files:
     "{ query: keyword, root?: absolute path, match?: \"name\"|\"content\", extensions?: [...], maxResults?: number }",
   fs_read_text: "{ path: absolute path, maxBytes?: number }",
+  fs_read_image:
+    "{ path: absolute path } (reads a local image and sends it back as an attachment automatically; png/jpg/jpeg/webp/gif, ≤10MB per image)",
   fs_write_text: "{ path: absolute path, content: text, createDirs?: boolean }",
   office_read_excel: "{ path: absolute path, sheet?: sheet name, range?: \"A1:D20\", headerRow?: boolean }",
   office_write_excel:
@@ -63,20 +72,25 @@ const TOOL_USAGE_EN: Record<string, string> = {
   web_list_tabs: "{ } (lists tabId / title / URL of tabs in the “AI slots” group)",
   web_get_dom_snapshot: "{ tabId: number, maxElements?: 1-300 } (returns e1/e2 handles, no raw HTML)",
   web_click: "{ tabId: number, handle: \"e3\" }",
+  web_click_at:
+    "{ tabId: number, x, y } (clicks by viewport CSS-pixel coordinates; for canvas/custom-rendered pages; take coordinates from the web_screenshot image and scale when sizes differ; sensitive pages always require approval)",
   web_fill_input: "{ tabId: number, handle: \"e2\", text: text }",
   web_select: "{ tabId: number, handle: \"e4\", value: option value }",
   web_scroll:
     "{ tabId: number, direction?: \"up\"|\"down\"|\"top\"|\"bottom\", amount?: 1-20, handle?: \"e1\" }",
   web_upload_file:
     "{ tabId: number, handle: \"e5\", path: absolute path inside the whitelist } (≤5MB, always requires manual approval)",
+  web_screenshot:
+    "{ tabId: number } (captures the visible page content in the AI slots group and sends it back as an attachment; use this for web pages, not desktop_screenshot)",
   desktop_list_windows: "{ processName?: process name keyword } (read-only; hidden system windows filtered)",
   desktop_inspect_controls:
     "{ hwnd: number, maxDepth?: 1-8, maxNodes?: 1-400 } (returns c1/c2 handles and supported Patterns)",
   desktop_invoke_control:
     "{ hwnd: number, handle: \"c3\", action?: \"invoke\"|\"set_value\"|\"toggle\", value?: text } (does not steal the mouse; send controls in chat/email apps always require approval)",
-  desktop_screenshot: "{ hwnd: number, maxWidth?: 200-1920 } (read-only; returns a PNG artifact for fallback locating)",
+  desktop_screenshot:
+    "{ hwnd: number, maxWidth?: 200-1920 } (read-only, desktop app windows only; browser windows are rejected—use web_screenshot for web pages)",
   desktop_click_at:
-    "{ hwnd: number, x: window-relative X, y: Y } (real mouse fallback; 3-second countdown, reject cancels)",
+    "{ hwnd: number, x: window-relative X, y: Y } (real mouse fallback, desktop app windows only; browser windows are rejected—use web_click_at for web pages)",
 };
 
 const MODE_DESCRIPTION: Record<PermissionMode, string> = {
@@ -181,6 +195,18 @@ export function buildProtocolPrompt(tools: ToolHint[], context: PromptContext = 
     t(
       "6. 用户明确下达任务后：遇到常规方案选择、参数偏好或步骤分支时不要停下来提问，按你最推荐的方案继续执行并输出工具调用，仅在文字中简要说明你的选择；只有缺少无法推断的关键信息时才向用户确认。",
       "6. Once the user has given a concrete task: for routine choices, parameter preferences, or step branches do not stop to ask—proceed with your most recommended option and emit the tool call, explaining the choice briefly in text. Only ask when key information cannot be inferred.",
+    ),
+    t(
+      "7. 读取本地图片必须调用 fs_read_image，不要用 fs_read_text（文本工具会拒绝二进制图片）。",
+      "7. To view a local image you must call fs_read_image, not fs_read_text (the text tool rejects binary images).",
+    ),
+    t(
+      "8. 浏览器里的网页一律用 web_* 工具：看图用 web_screenshot（tabId 来自 web_list_tabs / web_open_tab），按坐标点击用 web_click_at。desktop_screenshot / desktop_click_at 只能操作桌面应用窗口，目标为浏览器窗口会被直接拒绝。",
+      "8. Always use web_* tools for pages inside the browser: web_screenshot to see the page (tabId from web_list_tabs / web_open_tab) and web_click_at to click by coordinates. desktop_screenshot / desktop_click_at are for desktop app windows only; browser windows are rejected outright.",
+    ),
+    t(
+      "9. canvas / 自绘页面抓不到可交互元素（句柄为 0）时：先 web_screenshot 看画面，再用 web_click_at 按截图中的坐标点击；坐标以网页可视区 CSS 像素为准，若截图尺寸与可视区不同按比例换算。不要为了操作网页去截图或点击浏览器窗口。",
+      "9. When a canvas/custom-rendered page yields no interactive elements (0 handles): take a web_screenshot, then click with web_click_at using coordinates from that image. Coordinates are viewport CSS pixels; scale them if the image size differs. Never screenshot or click the browser window itself to operate a web page.",
     ),
     t("可用工具：", "Tools:"),
     ...lines,

@@ -469,6 +469,112 @@ export function detectGenerating(root: ParentNode, selectors: string[]): boolean
   return false;
 }
 
+export function findFileInput(
+  root: ParentNode,
+  composer: HTMLElement | null,
+): HTMLInputElement | null {
+  let candidates: HTMLInputElement[];
+  try {
+    candidates = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+  } catch {
+    return null;
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+  const composerForm = composer?.closest("form") ?? null;
+  const score = (input: HTMLInputElement): number => {
+    const accept = (input.getAttribute("accept") ?? "").toLowerCase();
+    let value = 0;
+    if (accept.includes("image")) {
+      value += 4;
+    }
+    if (!input.disabled) {
+      value += 2;
+    }
+    if (composerForm !== null && input.closest("form") === composerForm) {
+      value += 3;
+    }
+    return value;
+  };
+  return candidates.sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
+function createFileTransfer(files: File[]): DataTransfer | null {
+  const Ctor = (globalThis as { DataTransfer?: typeof DataTransfer }).DataTransfer;
+  if (typeof Ctor !== "function") {
+    return null;
+  }
+  try {
+    const transfer = new Ctor();
+    for (const file of files) {
+      transfer.items.add(file);
+    }
+    return transfer;
+  } catch {
+    return null;
+  }
+}
+
+export function attachFiles(
+  doc: Document,
+  composer: HTMLElement | null,
+  files: File[],
+): boolean {
+  if (files.length === 0) {
+    return false;
+  }
+  const transfer = createFileTransfer(files);
+  if (transfer === null) {
+    return false;
+  }
+  const input = findFileInput(doc, composer);
+  if (input !== null) {
+    try {
+      input.files = transfer.files;
+    } catch {
+      try {
+        Object.defineProperty(input, "files", { value: transfer.files, configurable: true });
+      } catch {
+        return false;
+      }
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+  const host = composer ?? doc.body;
+  if (host === null) {
+    return false;
+  }
+  const win = doc.defaultView;
+  const ClipboardCtor = win?.ClipboardEvent ?? null;
+  let event: Event;
+  if (ClipboardCtor !== null) {
+    try {
+      event = new ClipboardCtor("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: transfer,
+      });
+    } catch {
+      event = new Event("paste", { bubbles: true, cancelable: true });
+    }
+  } else {
+    event = new Event("paste", { bubbles: true, cancelable: true });
+  }
+  const clipboard = (event as ClipboardEvent).clipboardData;
+  if (!clipboard || clipboard.files?.length !== files.length) {
+    try {
+      Object.defineProperty(event, "clipboardData", { value: transfer, configurable: true });
+    } catch {
+      return false;
+    }
+  }
+  host.dispatchEvent(event);
+  return true;
+}
+
 export function readConversationId(location: Location, patterns: RegExp[]): string {
   for (const pattern of patterns) {
     const match = pattern.exec(location.href);

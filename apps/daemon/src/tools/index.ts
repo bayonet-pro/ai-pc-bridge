@@ -10,10 +10,12 @@ import {
 } from "./csv.js";
 import {
   FsListDirArgs,
+  FsReadImageArgs,
   FsReadTextArgs,
   FsSearchFilesArgs,
   FsWriteTextArgs,
   fsListDir,
+  fsReadImage,
   fsReadText,
   fsSearchFiles,
   fsWriteText,
@@ -42,18 +44,22 @@ import {
 import type { ToolContext, ToolEnforcement, ToolSuccess } from "./types.js";
 import {
   WebClickArgs,
+  WebClickAtArgs,
   WebFillInputArgs,
   WebListTabsArgs,
   WebOpenTabArgs,
+  WebScreenshotArgs,
   WebScrollArgs,
   WebSelectArgs,
   WebSnapshotArgs,
   WebUploadFileArgs,
   webClick,
+  webClickAt,
   webFillInput,
   webGetDomSnapshot,
   webListTabs,
   webOpenTab,
+  webScreenshot,
   webScroll,
   webSelect,
   webUploadFile,
@@ -89,6 +95,14 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     description: "读取文本 / Markdown / JSON / CSV 文件内容（自动截断，拒绝二进制文件）。",
     riskLevel: "low",
     schema: FsReadTextArgs,
+    readOnly: true,
+  },
+  {
+    name: "fs_read_image",
+    description:
+      "读取授权目录内的图片（.png/.jpg/.jpeg/.webp/.gif，默认 ≤10MB），返回文件名、MIME 类型与 base64 图片载荷，并作为标准 MCP image 内容块回传，供网页 AI 直接查看。",
+    riskLevel: "low",
+    schema: FsReadImageArgs,
     readOnly: true,
   },
   {
@@ -163,6 +177,13 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     schema: WebClickArgs,
   },
   {
+    name: "web_click_at",
+    description:
+      "按网页可视区坐标 (x, y) 点击「AI 格子」内标签页，用于 canvas / 自绘渲染等没有 DOM 句柄的页面；坐标以 web_screenshot 返回的图片像素为准（若图片与可视区尺寸不同按比例换算）。敏感页面会触发人工审批；浏览器里的网页请用本工具，不要用 desktop_click_at。",
+    riskLevel: "medium",
+    schema: WebClickAtArgs,
+  },
+  {
     name: "web_fill_input",
     description: "向格子内标签页的输入框/文本域（快照句柄）填入文本；密码等敏感页面会触发人工审批。",
     riskLevel: "medium",
@@ -188,6 +209,14 @@ export const TOOL_DEFINITIONS: readonly ToolDescriptor[] = [
     riskLevel: "high",
     schema: WebUploadFileArgs,
     actionType: "web.upload",
+  },
+  {
+    name: "web_screenshot",
+    description:
+      "截取「AI 格子」内指定标签页当前可见画面（只含网页内容，不含浏览器边框/桌面），PNG 自动作为附件回填；截取时该标签页会短暂切到前台，完成后自动切回。截网页请用本工具，不要用 desktop_screenshot。",
+    riskLevel: "low",
+    schema: WebScreenshotArgs,
+    readOnly: true,
   },
   {
     name: "desktop_list_windows",
@@ -235,6 +264,7 @@ const HANDLERS: Record<string, ToolHandler> = {
   fs_list_dir: (rawArgs, ctx) => fsListDir(FsListDirArgs.parse(rawArgs), ctx),
   fs_search_files: (rawArgs, ctx) => fsSearchFiles(FsSearchFilesArgs.parse(rawArgs), ctx),
   fs_read_text: (rawArgs, ctx) => fsReadText(FsReadTextArgs.parse(rawArgs), ctx),
+  fs_read_image: (rawArgs, ctx) => fsReadImage(FsReadImageArgs.parse(rawArgs), ctx),
   fs_write_text: (rawArgs, ctx) => fsWriteText(FsWriteTextArgs.parse(rawArgs), ctx),
   office_read_excel: (rawArgs, ctx) => officeReadExcel(OfficeReadExcelArgs.parse(rawArgs), ctx),
   office_write_excel: (rawArgs, ctx) =>
@@ -248,10 +278,12 @@ const HANDLERS: Record<string, ToolHandler> = {
   web_get_dom_snapshot: (rawArgs, ctx) =>
     webGetDomSnapshot(WebSnapshotArgs.parse(rawArgs), ctx),
   web_click: (rawArgs, ctx) => webClick(WebClickArgs.parse(rawArgs), ctx),
+  web_click_at: (rawArgs, ctx) => webClickAt(WebClickAtArgs.parse(rawArgs), ctx),
   web_fill_input: (rawArgs, ctx) => webFillInput(WebFillInputArgs.parse(rawArgs), ctx),
   web_select: (rawArgs, ctx) => webSelect(WebSelectArgs.parse(rawArgs), ctx),
   web_scroll: (rawArgs, ctx) => webScroll(WebScrollArgs.parse(rawArgs), ctx),
   web_upload_file: (rawArgs, ctx) => webUploadFile(WebUploadFileArgs.parse(rawArgs), ctx),
+  web_screenshot: (rawArgs, ctx) => webScreenshot(WebScreenshotArgs.parse(rawArgs), ctx),
   desktop_list_windows: (rawArgs, ctx) =>
     desktopListWindows(DesktopListWindowsArgs.parse(rawArgs), ctx),
   desktop_inspect_controls: (rawArgs, ctx) =>

@@ -6,6 +6,7 @@ export type AutomationAction =
   | "inspect"
   | "snapshot"
   | "click"
+  | "click_at"
   | "fill"
   | "select"
   | "scroll"

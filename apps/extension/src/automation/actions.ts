@@ -81,6 +81,61 @@ export function clickElement(element: Element): ActionResult {
   return { detail: label === "" ? "已点击元素" : `已点击「${label}」` };
 }
 
+export function clickAt(x: number, y: number): ActionResult {
+  const doc = document;
+  const view = doc.defaultView;
+  const width = view?.innerWidth ?? doc.documentElement.clientWidth;
+  const height = view?.innerHeight ?? doc.documentElement.clientHeight;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > width || y > height) {
+    fail(`坐标 (${x}, ${y}) 超出网页可视区域 ${width}x${height}`);
+  }
+  const target = doc.elementFromPoint(x, y) ?? doc.documentElement;
+  const init: MouseEventInit = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    button: 0,
+    clientX: x,
+    clientY: y,
+    screenX: (view?.screenX ?? 0) + x,
+    screenY: (view?.screenY ?? 0) + y,
+  };
+  const pointerInit: PointerEventInit = {
+    ...init,
+    pointerId: 1,
+    pointerType: "mouse",
+    isPrimary: true,
+  };
+  const PointerCtor = typeof view?.PointerEvent === "function" ? view.PointerEvent : MouseEvent;
+  const fire = (type: string, input: MouseEventInit, buttons: number, pointer: boolean): void => {
+    const ctor = pointer ? PointerCtor : MouseEvent;
+    target.dispatchEvent(new ctor(type, { ...input, buttons } as MouseEventInit));
+  };
+  fire("pointerover", pointerInit, 0, true);
+  fire("pointerenter", { ...pointerInit, bubbles: false }, 0, true);
+  fire("pointerdown", pointerInit, 1, true);
+  fire("mousedown", init, 1, false);
+  if (target instanceof HTMLElement) {
+    target.focus({ preventScroll: true });
+  }
+  fire("pointerup", pointerInit, 0, true);
+  fire("mouseup", init, 0, false);
+  fire("click", init, 0, false);
+  const label = (
+    target.getAttribute("aria-label") ??
+    target.getAttribute("title") ??
+    target.textContent ??
+    ""
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  const tag = target.tagName.toLowerCase();
+  return {
+    detail: `已在 (${x}, ${y}) 点击 <${tag}>${label === "" ? "" : `「${label}」`}`,
+  };
+}
+
 export function fillElement(element: Element, text: string): ActionResult {
   if (isTextField(element)) {
     if (element instanceof HTMLInputElement) {

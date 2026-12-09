@@ -44,14 +44,21 @@ function isAlive(pid) {
   }
 }
 
-async function countSidecarProcesses() {
-  const script = "@(Get-Process | Where-Object { $_.ProcessName -like 'uia_bridge*' }).Count";
+async function listSidecarProcesses() {
+  const script =
+    "@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'uia_bridge*' } | ForEach-Object { $_.Id }) -join ','";
   const result = await execFileAsync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", script],
     { windowsHide: true },
   );
-  return Number.parseInt(result.stdout.trim(), 10) || 0;
+  return new Set(
+    result.stdout
+      .trim()
+      .split(",")
+      .map((value) => Number.parseInt(value, 10))
+      .filter((value) => Number.isInteger(value) && value > 0),
+  );
 }
 
 const releaseRoot = path.join(rootDir, "release");
@@ -84,6 +91,9 @@ await writeFile(
   `${JSON.stringify({ mode: "assist", whitelist: [workDir], emergencyAccelerator: "" }, null, 2)}\n`,
   "utf8",
 );
+
+// 用户可能正开着旧实例（它的侧车也在跑），残留检查只统计本次 smoke 派生出来的侧车
+const baselineSidecars = await listSidecarProcesses();
 
 const logs = [];
 const child = spawn(exePath, [`--user-data-dir=${userDataDir}`], {
@@ -160,10 +170,14 @@ try {
 
   check("退出后 runtime.json 已清理", !existsSync(runtimeFile));
   check("daemon 子进程已退出", !isAlive(runtime.pid), `pid=${runtime.pid}`);
-  let leftovers = await countSidecarProcesses();
-  for (let attempt = 0; attempt < 12 && leftovers > 0; attempt += 1) {
+  let leftovers = 0;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const current = await listSidecarProcesses();
+    leftovers = [...current].filter((pid) => !baselineSidecars.has(pid)).length;
+    if (leftovers === 0) {
+      break;
+    }
     await sleep(250);
-    leftovers = await countSidecarProcesses();
   }
   check("无 uia_bridge 残留进程", leftovers === 0, `残留 ${leftovers} 个`);
 } catch (error) {

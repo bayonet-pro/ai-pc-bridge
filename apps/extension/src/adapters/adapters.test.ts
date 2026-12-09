@@ -21,6 +21,33 @@ function host(name: string): Location {
   return { hostname: name, href: `https://${name}/`, host: name, pathname: "/", search: "" } as unknown as Location;
 }
 
+// jsdom 未实现 DataTransfer，用最小可用替身验证注入路径
+class FakeDataTransfer {
+  private readonly list: File[] = [];
+  readonly items = {
+    add: (file: File): void => {
+      this.list.push(file);
+    },
+  };
+  get files(): FileList {
+    const list = this.list.slice();
+    Object.defineProperty(list, "item", {
+      value: (index: number) => list[index] ?? null,
+      configurable: true,
+    });
+    return list as unknown as FileList;
+  }
+  get types(): string[] {
+    return this.list.length > 0 ? ["Files"] : [];
+  }
+}
+
+Object.defineProperty(globalThis, "DataTransfer", {
+  value: FakeDataTransfer,
+  configurable: true,
+  writable: true,
+});
+
 afterEach(() => {
   document.body.innerHTML = "";
   document.documentElement.removeAttribute("data-pc-bridge-mock");
@@ -184,6 +211,59 @@ describe("输入框填值与发送", () => {
     });
     submitInput(input, ["#mock-send"]);
     expect(clicks).toBe(0);
+  });
+});
+
+describe("attachImages 图片注入", () => {
+  function pngFile(): File {
+    return new File([new Uint8Array([1, 2, 3, 4])], "pixel.png", { type: "image/png" });
+  }
+
+  it("优先通过 DataTransfer 注入接受图片的文件框", () => {
+    document.body.innerHTML = `
+      <textarea id="mock-input"></textarea>
+      <input id="generic-file" type="file" />
+      <input id="image-file" type="file" accept="image/*" />`;
+    const target = document.getElementById("image-file") as HTMLInputElement;
+    const generic = document.getElementById("generic-file") as HTMLInputElement;
+    let changes = 0;
+    target.addEventListener("change", () => {
+      changes += 1;
+    });
+    const adapter = createMockAdapter();
+    expect(adapter.attachImages([pngFile()])).toBe(true);
+    expect(changes).toBe(1);
+    const files = (target as unknown as { files: FileList }).files;
+    expect(files).toHaveLength(1);
+    expect(files[0]?.name).toBe("pixel.png");
+    expect(files[0]?.type).toBe("image/png");
+    expect((generic as unknown as { files: FileList }).files).toHaveLength(0);
+  });
+
+  it("站点无文件框时降级为带 clipboardData.files 的 paste 事件", () => {
+    document.body.innerHTML = `<textarea id="mock-input"></textarea>`;
+    const input = document.getElementById("mock-input") as HTMLTextAreaElement;
+    let pasted: Event | null = null;
+    input.addEventListener("paste", (event) => {
+      pasted = event;
+    });
+    const adapter = createMockAdapter();
+    expect(adapter.attachImages([pngFile()])).toBe(true);
+    expect(pasted).not.toBeNull();
+    const clipboard = (pasted as unknown as ClipboardEvent).clipboardData;
+    expect(clipboard?.files).toHaveLength(1);
+    expect(clipboard?.files?.[0]?.name).toBe("pixel.png");
+  });
+
+  it("空文件列表直接失败，不派发事件", () => {
+    document.body.innerHTML = `<textarea id="mock-input"></textarea>`;
+    const adapter = createMockAdapter();
+    let events = 0;
+    document.getElementById("mock-input")?.addEventListener("paste", () => {
+      events += 1;
+    });
+    expect(adapter.attachImages([])).toBe(false);
+    expect(events).toBe(0);
   });
 });
 

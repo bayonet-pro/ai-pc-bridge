@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -118,6 +118,56 @@ const ACTION_TEXT: Record<DesktopInvokeControlArgsType["action"], string> = {
   toggle: "Toggle",
 };
 
+const BROWSER_PROCESS =
+  /^(chrome|msedge|firefox|brave|opera|vivaldi|chromium|360se|360chrome|qqbrowser|sogouexplorer|arc|yandex|iexplore)(\.exe)?$/i;
+
+function isBrowserProcess(name: string | undefined): boolean {
+  return name !== undefined && BROWSER_PROCESS.test(name.trim());
+}
+
+async function browserTabHint(ctx: ToolContext): Promise<string> {
+  const bridge = ctx.extension;
+  if (bridge === undefined) {
+    return "";
+  }
+  try {
+    const data = (await bridge.call("web.list_tabs", {}, { timeoutMs: 3_000 })) as {
+      tabs?: Array<{ tabId?: number; title?: string; url?: string }>;
+    };
+    const tabs = Array.isArray(data?.tabs) ? data.tabs.slice(0, 5) : [];
+    if (tabs.length === 0) {
+      return "";
+    }
+    const shown = tabs
+      .map((tab) => `#${tab.tabId ?? "?"} ${clip(tab.title ?? "", 30)} ${tab.url ?? ""}`)
+      .join("；");
+    return tr(`当前「AI 格子」标签：${shown}。`, `Current AI slots tabs: ${shown}.`);
+  } catch {
+    return "";
+  }
+}
+
+async function assertNotBrowserWindow(
+  tool: "desktop_screenshot" | "desktop_click_at",
+  window: WindowInfo | undefined,
+  ctx: ToolContext,
+): Promise<void> {
+  if (!isBrowserProcess(window?.processName)) {
+    return;
+  }
+  const webTool = tool === "desktop_screenshot" ? "web_screenshot" : "web_click_at";
+  const hint = await browserTabHint(ctx);
+  throw new BridgeError(
+    "BROWSER_WINDOW",
+    tr(
+      `目标「${clip(window?.title ?? "", 40)}」是浏览器窗口（${window?.processName ?? "浏览器"}）。` +
+        `浏览器里的网页必须用 ${webTool}：先 web_screenshot 看画面，再用 web_click_at 按坐标点击；${tool} 只能用于桌面应用窗口。${hint}`,
+      `The target "${clip(window?.title ?? "", 40)}" is a browser window (${window?.processName ?? "browser"}). ` +
+        `Use ${webTool} for web pages: capture with web_screenshot, then click by coordinates with web_click_at; ${tool} is only for desktop app windows. ${hint}`,
+    ),
+  );
+}
+
 async function callDesktop<T>(
   ctx: ToolContext,
   method: string,
@@ -155,10 +205,11 @@ export async function desktopListWindows(
   const data = await callDesktop<WindowListResult>(ctx, "list_windows", {}, 30_000);
   const all = Array.isArray(data?.windows) ? data.windows : [];
   const keyword = args.processName?.toLowerCase();
-  const windows =
+  const filtered =
     keyword === undefined || keyword === ""
       ? all
       : all.filter((item) => (item.processName ?? "").toLowerCase().includes(keyword));
+  const windows = filtered.map((item) => ({ ...item, browser: isBrowserProcess(item.processName) }));
   return {
     ok: true,
     summary:
@@ -293,6 +344,8 @@ export async function desktopScreenshot(
   args: DesktopScreenshotArgsType,
   ctx: ToolContext,
 ): Promise<ToolSuccess> {
+  const described = await callDesktop<WindowInfo>(ctx, "describe_window", { hwnd: args.hwnd }, 15_000);
+  await assertNotBrowserWindow("desktop_screenshot", described, ctx);
   const outputDir = path.join(tmpdir(), "ai-pc-bridge-desktop");
   await mkdir(outputDir, { recursive: true });
   const outputPath = path.join(outputDir, `window-${args.hwnd}-${Date.now()}.png`);
@@ -302,6 +355,17 @@ export async function desktopScreenshot(
     { hwnd: args.hwnd, maxWidth: args.maxWidth, path: outputPath },
     45_000,
   );
+  const imagePath = result?.path ?? outputPath;
+  const raw = await readFile(imagePath).catch(() => null);
+  const image =
+    raw !== null && raw.length > 0
+      ? {
+          fileName: path.basename(imagePath),
+          mimeType: "image/png",
+          base64: raw.toString("base64"),
+          sizeBytes: raw.length,
+        }
+      : null;
   return {
     ok: true,
     summary: tr(
@@ -313,9 +377,11 @@ export async function desktopScreenshot(
       width: result?.width,
       height: result?.height,
       usedRealMouse: false,
+      image,
     },
+    images: image === null ? undefined : [image],
     artifacts: [
-      { path: result?.path ?? outputPath, bytes: result?.bytes, mimeType: "image/png" },
+      { path: imagePath, bytes: result?.bytes ?? raw?.length, mimeType: "image/png" },
     ],
   };
 }
@@ -337,6 +403,7 @@ export async function desktopClickAt(
     { hwnd: args.hwnd },
     15_000,
   );
+  await assertNotBrowserWindow("desktop_click_at", window, ctx);
   const auto = enforcement.policy.mode === "auto";
   const outcome = await enforcement.approvals.request(
     {

@@ -583,6 +583,41 @@ try {
     JSON.stringify(submitted.submitted),
   );
 
+  console.log("[7b] 坐标点击：web_click_at（canvas 兜底路径）");
+  await evaluate(
+    cdp,
+    businessSession,
+    `(() => { document.getElementById("click-target").scrollIntoView({ block: "center" }); return true; })()`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const clickPoint = JSON.parse(
+    await evaluate(
+      cdp,
+      businessSession,
+      `(() => { const rect = document.getElementById("click-target").getBoundingClientRect(); return JSON.stringify({ x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }); })()`,
+    ),
+  );
+  const clickAtResult = await callTool("web_click_at", {
+    tabId: businessTabId,
+    x: clickPoint.x,
+    y: clickPoint.y,
+  });
+  check(
+    "web_click_at 返回可视区坐标摘要",
+    String(clickAtResult?.summary ?? "").includes(`(${clickPoint.x}, ${clickPoint.y})`),
+    JSON.stringify(clickAtResult),
+  );
+  const clickAtState = await waitFor(
+    "坐标点击计数生效",
+    async () => {
+      const state = await evaluate(cdp, businessSession, "JSON.stringify(window.__bizState)");
+      const parsed = JSON.parse(state);
+      return parsed.clicks >= 1 ? parsed : null;
+    },
+    10_000,
+  );
+  check("坐标点击触发页面按钮回调", clickAtState.clicks === 1, JSON.stringify(clickAtState.clicks));
+
   console.log("[8] 滚动长页面");
   await callTool("web_scroll", { tabId: businessTabId, direction: "bottom" });
   await waitFor(

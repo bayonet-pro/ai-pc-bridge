@@ -6,6 +6,9 @@ export type BridgeErrorCode =
   | "NOT_A_FILE"
   | "NOT_A_DIRECTORY"
   | "BINARY_FILE"
+  | "UNSUPPORTED_IMAGE_TYPE"
+  | "IMAGE_TOO_LARGE"
+  | "EMPTY_FILE"
   | "LIMIT_EXCEEDED"
   | "PARSE_ERROR"
   | "UNKNOWN_TOOL"
@@ -14,6 +17,7 @@ export type BridgeErrorCode =
   | "PERMISSION_DENIED"
   | "TAKEN_OVER"
   | "TAB_NOT_MANAGED"
+  | "BROWSER_WINDOW"
   | "SENSITIVE_PAGE"
   | "WEB_PAGE_ERROR"
   | "SIDECAR_UNAVAILABLE"
@@ -27,6 +31,9 @@ const BRIDGE_ERROR_CODES: ReadonlySet<string> = new Set<BridgeErrorCode>([
   "NOT_A_FILE",
   "NOT_A_DIRECTORY",
   "BINARY_FILE",
+  "UNSUPPORTED_IMAGE_TYPE",
+  "IMAGE_TOO_LARGE",
+  "EMPTY_FILE",
   "LIMIT_EXCEEDED",
   "PARSE_ERROR",
   "UNKNOWN_TOOL",
@@ -35,6 +42,7 @@ const BRIDGE_ERROR_CODES: ReadonlySet<string> = new Set<BridgeErrorCode>([
   "PERMISSION_DENIED",
   "TAKEN_OVER",
   "TAB_NOT_MANAGED",
+  "BROWSER_WINDOW",
   "SENSITIVE_PAGE",
   "WEB_PAGE_ERROR",
   "SIDECAR_UNAVAILABLE",

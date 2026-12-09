@@ -1,5 +1,12 @@
 import { WebFault } from "../shared/errors.js";
-import { clickElement, fillElement, scrollPage, selectElement, uploadElement } from "./actions.js";
+import {
+  clickAt,
+  clickElement,
+  fillElement,
+  scrollPage,
+  selectElement,
+  uploadElement,
+} from "./actions.js";
 import { createBar } from "./bar.js";
 import {
   AUTOMATION_EVENT,
@@ -129,7 +136,15 @@ function install(): void {
     const payload = asRecord(request.payload);
     switch (request.action) {
       case "ping":
-        return ok({ ready: true, takenOver });
+        return ok({
+          ready: true,
+          takenOver,
+          viewport: {
+            width: window.innerWidth,
+            height: window.innerHeight,
+            dpr: window.devicePixelRatio || 1,
+          },
+        });
       case "inspect":
         return ok({
           url: location.href,
@@ -170,6 +185,23 @@ function install(): void {
         begin();
         try {
           return ok(clickElement(elementFor(payload.handle)));
+        } finally {
+          end();
+        }
+      }
+      case "click_at": {
+        assertNotTakenOver();
+        assertSensitiveAllowed(payload);
+        begin();
+        try {
+          const xRaw = payload.x;
+          const yRaw = payload.y;
+          const x = typeof xRaw === "number" && Number.isFinite(xRaw) ? Math.trunc(xRaw) : Number.NaN;
+          const y = typeof yRaw === "number" && Number.isFinite(yRaw) ? Math.trunc(yRaw) : Number.NaN;
+          if (Number.isNaN(x) || Number.isNaN(y)) {
+            fail("INVALID_ARGUMENT", "缺少坐标 x / y");
+          }
+          return ok(clickAt(x, y));
         } finally {
           end();
         }

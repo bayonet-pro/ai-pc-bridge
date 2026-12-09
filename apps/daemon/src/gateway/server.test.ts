@@ -333,7 +333,7 @@ describe("本地网关 HTTP 边界", () => {
     const state = await httpCall(gateway.port, { path: "/state", token: gateway.token });
     expect(state.status).toBe(200);
     expect(state.json?.mode).toBe("auto");
-    expect((state.json?.tools as unknown[]).length).toBe(22);
+    expect((state.json?.tools as unknown[]).length).toBe(25);
 
     const file = path.join(work, "http-write.txt");
     const written = await httpCall(gateway.port, {

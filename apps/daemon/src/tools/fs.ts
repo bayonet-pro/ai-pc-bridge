@@ -29,6 +29,16 @@ const TEXT_EXTENSIONS = new Set([
   ".py",
 ]);
 
+const IMAGE_MIME_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+export const DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
 const SKIP_DIRS = new Set([
   "node_modules",
   ".git",
@@ -53,6 +63,16 @@ function normalizeExtension(extension: string): string {
 
 function looksBinary(buffer: Buffer): boolean {
   return buffer.subarray(0, Math.min(buffer.length, 8192)).includes(0);
+}
+
+function describeBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 interface DirEntryInfo {
@@ -348,6 +368,60 @@ export async function fsReadText(
     truncated,
     data: { path: canonical, content: actual.toString("utf8"), bytes: info.size, returnedBytes: bytesRead },
     artifacts: [{ path: canonical, bytes: info.size }],
+  };
+}
+
+export const FsReadImageArgs = z.object({
+  path: z.string().min(1),
+  maxBytes: z.number().int().min(1).max(DEFAULT_MAX_IMAGE_BYTES).default(DEFAULT_MAX_IMAGE_BYTES),
+});
+export type FsReadImageArgsType = z.infer<typeof FsReadImageArgs>;
+
+export async function fsReadImage(
+  args: FsReadImageArgsType,
+  ctx: ToolContext,
+): Promise<ToolSuccess> {
+  const canonical = await ctx.guard.resolveExisting(args.path);
+  const info = await stat(canonical);
+  if (info.isDirectory()) {
+    throw new BridgeError("NOT_A_FILE", `目标是目录，无法作为图片读取: ${canonical}`);
+  }
+  if (!info.isFile()) {
+    throw new BridgeError("NOT_A_FILE", `目标不是普通文件: ${canonical}`);
+  }
+  const extension = path.extname(canonical).toLowerCase();
+  const mimeType = IMAGE_MIME_TYPES[extension];
+  if (mimeType === undefined) {
+    throw new BridgeError(
+      "UNSUPPORTED_IMAGE_TYPE",
+      `不支持的图片格式: ${extension || "(无扩展名)"}；支持 .png/.jpg/.jpeg/.webp/.gif`,
+    );
+  }
+  if (info.size === 0) {
+    throw new BridgeError("EMPTY_FILE", `图片文件为空: ${canonical}`);
+  }
+  if (info.size > args.maxBytes) {
+    throw new BridgeError(
+      "IMAGE_TOO_LARGE",
+      `图片大小 ${describeBytes(info.size)} 超过上限 ${describeBytes(args.maxBytes)}: ${canonical}`,
+    );
+  }
+  const buffer = await readFile(canonical);
+  const image = {
+    fileName: path.basename(canonical),
+    mimeType,
+    base64: buffer.toString("base64"),
+    sizeBytes: buffer.length,
+  };
+  return {
+    ok: true,
+    summary: tr(
+      `读取图片 ${image.fileName}（${describeBytes(image.sizeBytes)}，${mimeType}）`,
+      `Read image ${image.fileName} (${describeBytes(image.sizeBytes)}, ${mimeType})`,
+    ),
+    data: image,
+    images: [image],
+    artifacts: [{ path: canonical, bytes: image.sizeBytes, mimeType }],
   };
 }
 

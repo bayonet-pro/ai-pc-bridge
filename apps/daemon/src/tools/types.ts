@@ -37,10 +37,18 @@ export interface ToolContext {
   desktop?: DesktopBridge;
 }
 
+export interface ToolImagePayload {
+  fileName: string;
+  mimeType: string;
+  base64: string;
+  sizeBytes: number;
+}
+
 export interface ToolSuccess {
   ok: true;
   summary: string;
   data?: unknown;
   artifacts?: ToolArtifact[];
   truncated?: boolean;
+  images?: ToolImagePayload[];
 }

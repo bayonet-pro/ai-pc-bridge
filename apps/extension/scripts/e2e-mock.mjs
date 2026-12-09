@@ -385,6 +385,69 @@ try {
   check("最终回答不再包含原始调用块", !snapshot.text.includes("pc-bridge-call"));
   check("Shadow DOM 中渲染了折叠执行卡片", snapshot.cards >= 1, String(snapshot.cards));
   check("指令只执行一次（无重复执行/死循环）", snapshot.log.filter((entry) => entry.type === "result").length === 1);
+
+  console.log("[6] 图片回填：fs_read_image → DataTransfer 注入 → Mock 预览");
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  await writeFile(path.join(workDir, "sample.png"), Buffer.from(pngBase64, "base64"));
+  await evaluate(
+    cdp,
+    pageSession,
+    `(() => {
+      const input = document.getElementById("mock-input");
+      input.value = "看一下本地这张图片";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      document.getElementById("mock-send").click();
+      return true;
+    })()`,
+  );
+
+  const imagePhase = await waitFor(
+    "图片工具执行 → 附件注入 → 结果回填",
+    async () => {
+      const raw = await evaluate(
+        cdp,
+        pageSession,
+        `(() => {
+          const nodes = document.querySelectorAll('[data-role="assistant"]');
+          const last = nodes[nodes.length - 1];
+          return JSON.stringify({
+            text: last ? last.textContent : "",
+            generating: !!document.getElementById("mock-stop"),
+            log: window.__mockLog || [],
+          });
+        })()`,
+      );
+      const parsed = JSON.parse(raw);
+      const attach = parsed.log.find((entry) => entry.type === "attach");
+      const imageResult = parsed.log.find(
+        (entry) => entry.type === "result" && entry.tool === "fs_read_image",
+      );
+      const answered = parsed.text.includes("已收到图片") && !parsed.generating;
+      return attach && imageResult && answered ? parsed : null;
+    },
+    120_000,
+    500,
+  );
+
+  const imageResult = imagePhase.log.find(
+    (entry) => entry.type === "result" && entry.tool === "fs_read_image",
+  );
+  const attach = imagePhase.log.find((entry) => entry.type === "attach");
+  check("fs_read_image 读取本地 PNG 并回传成功", imageResult?.ok === true, JSON.stringify(imageResult));
+  check(
+    "图片经 DataTransfer 注入站点文件框",
+    attach?.files?.[0]?.name === "sample.png" && attach?.files?.[0]?.size > 0,
+    JSON.stringify(attach),
+  );
+  check(
+    "回填文本不含原始 base64",
+    imagePhase.log
+      .filter((entry) => entry.type === "result")
+      .every((entry) => entry.hasRawBase64 === false),
+    JSON.stringify(imagePhase.log.filter((entry) => entry.type === "result")),
+  );
+  check("网页 AI 确认收到图片附件", imagePhase.text.includes("已收到图片"), imagePhase.text.slice(0, 200));
 } catch (error) {
   failures.push("端到端流程");
   console.log(`\n执行失败：${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

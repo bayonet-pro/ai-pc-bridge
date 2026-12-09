@@ -4,7 +4,7 @@ import type { ApprovalActionType } from "@ai-pc-bridge/shared";
 import { z } from "zod";
 import { BridgeError } from "../errors.js";
 import { enforceToolPolicy } from "./policy-gate.js";
-import type { ToolContext, ToolSuccess } from "./types.js";
+import type { ToolContext, ToolImagePayload, ToolSuccess } from "./types.js";
 
 const TabId = z.number().int().positive();
 
@@ -22,6 +22,11 @@ export const WebSnapshotArgs = z.object({
 export const WebClickArgs = z.object({
   tabId: TabId,
   handle: z.string().regex(/^e\d{1,4}$/, "句柄形如 e1"),
+});
+export const WebClickAtArgs = z.object({
+  tabId: TabId,
+  x: z.number().int().min(0).max(100_000),
+  y: z.number().int().min(0).max(100_000),
 });
 export const WebFillInputArgs = z.object({
   tabId: TabId,
@@ -47,14 +52,21 @@ export const WebUploadFileArgs = z.object({
   handle: z.string().regex(/^e\d{1,4}$/, "句柄形如 e1"),
   path: z.string().min(1),
 });
+export const WebScreenshotArgs = z.object({
+  tabId: TabId,
+});
+
+export const WEB_SCREENSHOT_MAX_BYTES = 12 * 1024 * 1024;
 
 export type WebOpenTabArgsType = z.infer<typeof WebOpenTabArgs>;
 export type WebSnapshotArgsType = z.infer<typeof WebSnapshotArgs>;
 export type WebClickArgsType = z.infer<typeof WebClickArgs>;
+export type WebClickAtArgsType = z.infer<typeof WebClickAtArgs>;
 export type WebFillInputArgsType = z.infer<typeof WebFillInputArgs>;
 export type WebSelectArgsType = z.infer<typeof WebSelectArgs>;
 export type WebScrollArgsType = z.infer<typeof WebScrollArgs>;
 export type WebUploadFileArgsType = z.infer<typeof WebUploadFileArgs>;
+export type WebScreenshotArgsType = z.infer<typeof WebScreenshotArgs>;
 
 interface OpenTabResult {
   tabId: number;
@@ -85,6 +97,22 @@ interface InspectResult {
   sensitive?: unknown;
   url?: string;
   title?: string;
+}
+
+interface ScreenshotResult {
+  tabId?: number;
+  url?: string;
+  title?: string;
+  mimeType?: string;
+  base64?: string;
+  viewport?: { width?: number; height?: number; dpr?: number };
+}
+
+function pngSize(buffer: Buffer): { width: number; height: number } | null {
+  if (buffer.length < 24 || buffer.readUInt32BE(0) !== 0x89504e47) {
+    return null;
+  }
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
 }
 
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -243,9 +271,13 @@ export async function webGetDomSnapshot(
   const count = typeof data?.count === "number" ? data.count : 0;
   const sensitive = normalizeTags(data?.sensitive);
   const sensitiveNote = sensitive.length > 0 ? `；敏感特征：${sensitive.join("、")}` : "";
+  const canvasHint =
+    count === 0
+      ? "；页面没有可交互元素（可能是 canvas/自绘渲染）：先用 web_screenshot 查看画面，再用 web_click_at 按截图坐标点击"
+      : "";
   return {
     ok: true,
-    summary: `已提取标签页 #${args.tabId} 的 ${count} 个可交互元素（句柄 e1…e${count}）${sensitiveNote}`,
+    summary: `已提取标签页 #${args.tabId} 的 ${count} 个可交互元素（句柄 e1…e${count}）${sensitiveNote}${canvasHint}`,
     data: {
       url: data?.url ?? "",
       title: data?.title ?? "",
@@ -270,6 +302,29 @@ export async function webClick(args: WebClickArgsType, ctx: ToolContext): Promis
     ok: true,
     summary: `已点击标签页 #${args.tabId} 的元素 ${args.handle}${sensitive ? "（敏感页面，已审批）" : ""}`,
     data: { tabId: args.tabId, handle: args.handle, result },
+  };
+}
+
+export async function webClickAt(
+  args: WebClickAtArgsType,
+  ctx: ToolContext,
+): Promise<ToolSuccess> {
+  const sensitive = await guardSensitivePage(
+    "web_click_at",
+    ctx,
+    args.tabId,
+    { x: args.x, y: args.y },
+    { requireApproval: true },
+  );
+  const result = (await callWeb(
+    ctx,
+    "click_at",
+    { tabId: args.tabId, x: args.x, y: args.y, allowSensitive: sensitive },
+  )) as unknown as ActionResult;
+  return {
+    ok: true,
+    summary: `已点击标签页 #${args.tabId} 的坐标 (${args.x}, ${args.y})${sensitive ? "（敏感页面，已审批）" : ""}`,
+    data: { tabId: args.tabId, x: args.x, y: args.y, result },
   };
 }
 
@@ -379,5 +434,69 @@ export async function webUploadFile(
     summary: `已上传 ${path.basename(resolved)}（${kb} KB）到标签页 #${args.tabId} 的 ${args.handle}`,
     data: { tabId: args.tabId, handle: args.handle, bytes: buffer.byteLength, result },
     artifacts: [{ path: resolved, bytes: buffer.byteLength, mimeType: mimeOf(resolved) }],
+  };
+}
+
+export async function webScreenshot(
+  args: WebScreenshotArgsType,
+  ctx: ToolContext,
+): Promise<ToolSuccess> {
+  const data = (await callWeb<ScreenshotResult>(
+    ctx,
+    "screenshot",
+    { tabId: args.tabId },
+    30_000,
+  )) as ScreenshotResult;
+  const base64 = typeof data?.base64 === "string" ? data.base64 : "";
+  if (base64 === "") {
+    throw new BridgeError(
+      "WEB_PAGE_ERROR",
+      `标签页 #${args.tabId} 截图失败：扩展未返回图像数据`,
+    );
+  }
+  const buffer = Buffer.from(base64, "base64");
+  if (buffer.length === 0) {
+    throw new BridgeError("WEB_PAGE_ERROR", `标签页 #${args.tabId} 截图数据为空`);
+  }
+  if (buffer.length > WEB_SCREENSHOT_MAX_BYTES) {
+    throw new BridgeError(
+      "LIMIT_EXCEEDED",
+      `截图超过 ${Math.floor(WEB_SCREENSHOT_MAX_BYTES / 1024 / 1024)}MB 上限（${buffer.length} 字节）`,
+    );
+  }
+  const mimeType = data?.mimeType === "image/jpeg" ? "image/jpeg" : "image/png";
+  const image: ToolImagePayload = {
+    fileName: `web-tab-${args.tabId}-${Date.now()}.${mimeType === "image/jpeg" ? "jpg" : "png"}`,
+    mimeType,
+    base64: buffer.toString("base64"),
+    sizeBytes: buffer.length,
+  };
+  const title = typeof data?.title === "string" ? data.title : "";
+  const kb = Math.max(1, Math.round(buffer.length / 1024));
+  const size = pngSize(buffer);
+  const viewport = data?.viewport ?? {};
+  const vw = typeof viewport.width === "number" ? viewport.width : 0;
+  const vh = typeof viewport.height === "number" ? viewport.height : 0;
+  const coordsHint =
+    size === null || vw === 0 || vh === 0
+      ? ""
+      : size.width === vw && size.height === vh
+        ? `；web_click_at 可直接使用图片像素坐标（可视区 ${vw}x${vh}）`
+        : `；图片 ${size.width}x${size.height}，可视区 ${vw}x${vh}，web_click_at 坐标按 CSS 像素计，需按 ${vw}/${size.width} 比例换算`;
+  return {
+    ok: true,
+    summary: `已截取「AI 格子」标签页 #${args.tabId}${
+      title === "" ? "" : `（${title.slice(0, 40)}）`
+    } 的网页画面（${kb} KB），图片已作为附件回填${coordsHint}`,
+    data: {
+      tabId: args.tabId,
+      url: typeof data?.url === "string" ? data.url : "",
+      title,
+      imageWidth: size?.width ?? null,
+      imageHeight: size?.height ?? null,
+      viewport: { width: vw, height: vh, dpr: viewport.dpr ?? 1 },
+      image,
+    },
+    images: [image],
   };
 }

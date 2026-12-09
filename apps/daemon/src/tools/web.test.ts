@@ -130,6 +130,29 @@ describe("web_* 工具", () => {
     expect(calls.some((record) => record.method === "web.click")).toBe(false);
   });
 
+  it("web_click_at 按可视区坐标点击并透传 allowSensitive", async () => {
+    const { ctx, calls } = harness(
+      {
+        "web.inspect": () => ({ sensitive: [] }),
+        "web.click_at": () => ({ detail: "已在 (120, 80) 点击" }),
+      },
+      { mode: "assist" },
+    );
+    const result = await executeTool("web_click_at", { tabId: 7, x: 120, y: 80 }, ctx);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain("(120, 80)");
+    const click = calls.find((record) => record.method === "web.click_at");
+    expect(click?.params).toMatchObject({ tabId: 7, x: 120, y: 80, allowSensitive: false });
+  });
+
+  it("web_click_at 在只读模式下被拒绝", async () => {
+    const { ctx, calls } = harness({}, { mode: "readonly" });
+    await expect(
+      executeTool("web_click_at", { tabId: 7, x: 10, y: 20 }, ctx),
+    ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    expect(calls.some((record) => record.method === "web.click_at")).toBe(false);
+  });
+
   it("扩展返回的 TAB_NOT_MANAGED 原样透传", async () => {
     const { ctx } = harness(
       {
@@ -253,5 +276,39 @@ describe("web_* 工具", () => {
     expect(result.summary).toContain("#12");
     expect(calls[0]?.method).toBe("web.open_tab");
     expect(calls[0]?.params).toMatchObject({ active: true });
+  });
+
+  it("web_screenshot 返回图片载荷且摘要不含 base64", async () => {
+    const base64 = Buffer.from("fake-png").toString("base64");
+    const { ctx, calls } = harness({
+      "web.screenshot": () => ({
+        tabId: 7,
+        url: "http://127.0.0.1/business.html",
+        title: "业务页面",
+        mimeType: "image/png",
+        base64,
+      }),
+    });
+    const result = await executeTool("web_screenshot", { tabId: 7 }, ctx);
+    expect(result.ok).toBe(true);
+    expect(result.summary).toContain("标签页 #7");
+    expect(result.summary).toContain("业务页面");
+    expect(result.summary).not.toContain(base64);
+    expect(result.images).toHaveLength(1);
+    expect(result.images?.[0]).toMatchObject({
+      mimeType: "image/png",
+      base64,
+      sizeBytes: 8,
+    });
+    expect(calls[0]).toMatchObject({ method: "web.screenshot", params: { tabId: 7 } });
+  });
+
+  it("web_screenshot 扩展未返回图像时报 WEB_PAGE_ERROR", async () => {
+    const { ctx } = harness({
+      "web.screenshot": () => ({ tabId: 7, mimeType: "image/png", base64: "" }),
+    });
+    await expect(executeTool("web_screenshot", { tabId: 7 }, ctx)).rejects.toMatchObject({
+      code: "WEB_PAGE_ERROR",
+    });
   });
 });

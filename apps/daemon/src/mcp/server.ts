@@ -30,9 +30,13 @@ export interface McpBridgeOptions {
   version?: string;
 }
 
+export type McpContentBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
 export interface McpToolResult {
   [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
+  content: McpContentBlock[];
   isError?: boolean;
 }
 
@@ -76,10 +80,47 @@ function toPayload(result: ToolSuccess): Record<string, unknown> {
   };
 }
 
+// 图片二进制只在 image 内容块里出现一次，文本载荷中的 base64 一律替换为占位符
+function stripImageBase64(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripImageBase64(item, depth + 1));
+  }
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "base64" && typeof item === "string") {
+      result[key] = `<${item.length} 字符的 base64 已作为 image 内容块返回>`;
+      continue;
+    }
+    result[key] = stripImageBase64(item, depth + 1);
+  }
+  return result;
+}
+
+function toolResult(result: ToolSuccess): McpToolResult {
+  const images = result.images ?? [];
+  if (images.length === 0) {
+    return successResult(toPayload(result));
+  }
+  const payload = toPayload({ ...result, data: stripImageBase64(result.data) });
+  return {
+    content: [
+      { type: "text", text: JSON.stringify(payload, null, 2) },
+      ...images.map((image) => ({
+        type: "image" as const,
+        data: image.base64,
+        mimeType: image.mimeType,
+      })),
+    ],
+  };
+}
+
 export function createMcpServer(options: McpBridgeOptions): McpServer {
   const server = new McpServer({
     name: options.name ?? "ai-pc-bridge",
-    version: options.version ?? "0.1.2",
+    version: options.version ?? "0.1.3",
   });
 
   for (const descriptor of TOOL_DEFINITIONS) {
@@ -104,7 +145,7 @@ export function createMcpServer(options: McpBridgeOptions): McpServer {
             args ?? {},
             options.createContext({ callId }),
           );
-          return successResult(toPayload(result));
+          return toolResult(result);
         } catch (error) {
           return errorResult(error);
         }

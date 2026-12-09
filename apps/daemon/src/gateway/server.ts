@@ -32,7 +32,7 @@ import {
 } from "./runtime-file.js";
 import type { RuntimeInfo } from "./runtime-file.js";
 
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 const HELLO_TIMEOUT_MS = 5_000;

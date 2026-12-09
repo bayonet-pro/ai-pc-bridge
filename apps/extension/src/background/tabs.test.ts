@@ -21,8 +21,18 @@ function memoryStorage(seed: Record<string, unknown> = {}): KeyValueStorage & {
 function fakeTabs() {
   const tabs = new Map<number, TabLike>();
   const groups = new Map<number, { title: string; color: string }>();
+  const calls: string[] = [];
+  let captureError: Error | null = null;
   let tabSeq = 100;
   let groupSeq = 1;
+  const activate = (tab: TabLike): void => {
+    for (const other of tabs.values()) {
+      if (other.windowId === tab.windowId) {
+        other.active = false;
+      }
+    }
+    tab.active = true;
+  };
   const api: TabsApi = {
     async get(tabId) {
       const tab = tabs.get(tabId);
@@ -37,10 +47,14 @@ function fakeTabs() {
         id: tabSeq,
         url,
         title: `tab-${tabSeq}`,
-        active: active === true,
+        active: false,
         groupId: -1,
+        windowId: 1,
       };
       tabs.set(tabSeq, tab);
+      if (active === true) {
+        activate(tab);
+      }
       return { ...tab };
     },
     async group({ tabIds, groupId }) {
@@ -73,8 +87,43 @@ function fakeTabs() {
         .filter(([, group]) => title === undefined || group.title === title)
         .map(([id]) => ({ id }));
     },
+    async update(tabId, props) {
+      const tab = tabs.get(tabId);
+      if (tab === undefined) {
+        throw new Error(`No tab with id: ${tabId}`);
+      }
+      if (props.active === true) {
+        activate(tab);
+      }
+      calls.push(`update:${tabId}`);
+      return { ...tab };
+    },
+    async queryActive(windowId) {
+      return [...tabs.values()].find(
+        (tab) => tab.windowId === windowId && tab.active === true,
+      );
+    },
+    async captureVisibleTab(windowId) {
+      const activeIds = [...tabs.values()]
+        .filter((tab) => tab.windowId === windowId && tab.active === true)
+        .map((tab) => tab.id)
+        .join(",");
+      calls.push(`capture:${windowId}:${activeIds}`);
+      if (captureError !== null) {
+        throw captureError;
+      }
+      return "data:image/png;base64,ZmFrZQ==";
+    },
   };
-  return { api, tabs, groups };
+  return {
+    api,
+    tabs,
+    groups,
+    calls,
+    setCaptureError(error: Error | null) {
+      captureError = error;
+    },
+  };
 }
 
 describe("TabRegistry", () => {
@@ -155,5 +204,63 @@ describe("TabRegistry", () => {
     expect(registry.has(101)).toBe(false);
     expect(registry.has(202)).toBe(false);
     expect(storage.data.get(MANAGED_TABS_KEY)).toEqual([]);
+  });
+
+  it("截取非活动标签页时临时激活并在截图后切回原标签", async () => {
+    const { api, tabs, calls } = fakeTabs();
+    tabs.set(55, {
+      id: 55,
+      url: "https://example.com",
+      title: "个人标签页",
+      active: true,
+      windowId: 1,
+    });
+    const registry = new TabRegistry(memoryStorage(), api, async () => {});
+    const info = await registry.openTab("http://127.0.0.1/business.html", false);
+
+    const shot = await registry.captureScreenshot(info.tabId);
+
+    expect(shot.mimeType).toBe("image/png");
+    expect(shot.base64).toBe("ZmFrZQ==");
+    expect(calls).toEqual([`update:${info.tabId}`, `capture:1:${info.tabId}`, "update:55"]);
+    expect(tabs.get(55)?.active).toBe(true);
+  });
+
+  it("截取已在前台的标签页时不切换标签", async () => {
+    const { api, calls } = fakeTabs();
+    const registry = new TabRegistry(memoryStorage(), api, async () => {});
+    const info = await registry.openTab("http://127.0.0.1/business.html", true);
+
+    await registry.captureScreenshot(info.tabId);
+
+    expect(calls).toEqual([`capture:1:${info.tabId}`]);
+  });
+
+  it("截图失败时报错并切回原标签", async () => {
+    const { api, tabs, calls, setCaptureError } = fakeTabs();
+    tabs.set(55, {
+      id: 55,
+      url: "https://example.com",
+      title: "个人标签页",
+      active: true,
+      windowId: 1,
+    });
+    const registry = new TabRegistry(memoryStorage(), api, async () => {});
+    const info = await registry.openTab("http://127.0.0.1/business.html", false);
+    setCaptureError(new Error("window minimized"));
+
+    await expect(registry.captureScreenshot(info.tabId)).rejects.toMatchObject({
+      code: "WEB_PAGE_ERROR",
+    });
+    expect(calls.at(-1)).toBe("update:55");
+    expect(tabs.get(55)?.active).toBe(true);
+  });
+
+  it("拒绝截取不在格子内的标签页", async () => {
+    const { api } = fakeTabs();
+    const registry = new TabRegistry(memoryStorage(), api, async () => {});
+    await expect(registry.captureScreenshot(999)).rejects.toMatchObject({
+      code: "TAB_NOT_MANAGED",
+    });
   });
 });

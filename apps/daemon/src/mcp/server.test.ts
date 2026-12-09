@@ -22,8 +22,15 @@ interface McpTestHarness {
   close: () => Promise<void>;
 }
 
+interface RawContent {
+  type: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
+}
+
 interface RawToolResult {
-  content?: Array<{ type: string; text: string }>;
+  content?: RawContent[];
   isError?: boolean;
 }
 
@@ -122,6 +129,7 @@ describe("标准 MCP Server（内存传输）", () => {
           "fs_list_dir",
           "fs_search_files",
           "fs_read_text",
+          "fs_read_image",
           "fs_write_text",
           "office_read_excel",
           "office_write_excel",
@@ -153,6 +161,57 @@ describe("标准 MCP Server（内存传输）", () => {
       const payload = parsePayload(result);
       expect((payload.data as { content: string }).content).toBe("mcp content");
       expect(isError(result)).toBe(false);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("fs_read_image 返回标准 image 内容块，文本载荷不含原始 base64", async () => {
+    const harness = await createHarness("auto");
+    try {
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      const file = path.join(work, "mcp-pixel.png");
+      await writeFile(file, Buffer.from(pngBase64, "base64"));
+      const result = await harness.client.callTool({
+        name: "fs_read_image",
+        arguments: { path: file },
+      });
+      expect(isError(result)).toBe(false);
+      const content = asResult(result).content ?? [];
+      expect(content).toHaveLength(2);
+      expect(content[0]?.type).toBe("text");
+      expect(content[0]?.text ?? "").not.toContain(pngBase64);
+      const payload = JSON.parse(content[0]?.text ?? "{}") as {
+        data: { fileName: string; base64: string; sizeBytes: number };
+      };
+      expect(payload.data.fileName).toBe("mcp-pixel.png");
+      expect(payload.data.base64).toContain("已作为 image 内容块返回");
+      expect(content[1]).toMatchObject({ type: "image", mimeType: "image/png", data: pngBase64 });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("chain_run 省流模式不把图片 base64 写进摘要", async () => {
+    const harness = await createHarness("auto");
+    try {
+      const pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      const file = path.join(work, "mcp-chain-pixel.png");
+      await writeFile(file, Buffer.from(pngBase64, "base64"));
+      const result = await harness.client.callTool({
+        name: "chain_run",
+        arguments: {
+          steps: [{ id: "img", tool: "fs_read_image", args: { path: file } }],
+          compact: true,
+        },
+      });
+      const text = asResult(result).content?.[0]?.text ?? "";
+      expect(text).toContain("mcp-chain-pixel.png");
+      expect(text).not.toContain(pngBase64);
+      const payload = JSON.parse(text) as { steps: Array<{ data?: unknown }> };
+      expect(payload.steps[0]?.data).toBeUndefined();
     } finally {
       await harness.close();
     }

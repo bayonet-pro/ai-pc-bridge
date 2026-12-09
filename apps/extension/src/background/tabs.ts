@@ -11,6 +11,14 @@ export interface TabLike {
   title?: string;
   active?: boolean;
   groupId?: number;
+  windowId?: number;
+}
+
+export const CAPTURE_SETTLE_MS = 350;
+
+export interface ScreenshotPayload {
+  base64: string;
+  mimeType: "image/png";
 }
 
 export interface ManagedTabInfo {
@@ -30,6 +38,9 @@ export interface TabsApi {
     options: { title?: string; color?: string; collapsed?: boolean },
   ) => Promise<void>;
   queryGroups: (options: { title?: string }) => Promise<Array<{ id: number }>>;
+  update: (tabId: number, props: { active?: boolean }) => Promise<TabLike>;
+  queryActive: (windowId: number) => Promise<TabLike | undefined>;
+  captureVisibleTab: (windowId: number, options: { format: "png" }) => Promise<string>;
 }
 
 interface StoredTab {
@@ -72,10 +83,17 @@ export class TabRegistry {
   private readonly managed = new Map<number, StoredTab>();
   private readonly storage: KeyValueStorage;
   private readonly api: TabsApi;
+  private readonly wait: (ms: number) => Promise<void>;
 
-  constructor(storage: KeyValueStorage, api: TabsApi) {
+  constructor(
+    storage: KeyValueStorage,
+    api: TabsApi,
+    wait: (ms: number) => Promise<void> = (ms) =>
+      new Promise((resolve) => setTimeout(resolve, ms)),
+  ) {
     this.storage = storage;
     this.api = api;
+    this.wait = wait;
   }
 
   async load(): Promise<void> {
@@ -167,6 +185,52 @@ export class TabRegistry {
       throw new WebFault("TAB_NOT_MANAGED", `标签页 #${tabId} 已被移出「AI 格子」，已拒绝操作`);
     }
     return tab;
+  }
+
+  async captureScreenshot(tabId: number): Promise<ScreenshotPayload> {
+    const tab = await this.assertManaged(tabId);
+    const windowId = tab.windowId;
+    if (typeof windowId !== "number") {
+      throw new WebFault("WEB_PAGE_ERROR", "浏览器未返回标签页所在窗口，无法截图");
+    }
+    const wasActive = tab.active === true;
+    let previousId: number | undefined;
+    if (!wasActive) {
+      try {
+        const previous = await this.api.queryActive(windowId);
+        if (typeof previous?.id === "number" && previous.id !== tabId) {
+          previousId = previous.id;
+        }
+      } catch {
+        // 查不到上一个活动标签也无妨，截完不切换即可
+      }
+      await this.api.update(tabId, { active: true });
+      await this.wait(CAPTURE_SETTLE_MS);
+    }
+    let dataUrl = "";
+    let failure: unknown = null;
+    try {
+      dataUrl = await this.api.captureVisibleTab(windowId, { format: "png" });
+    } catch (error) {
+      failure = error;
+    } finally {
+      if (!wasActive && previousId !== undefined) {
+        await this.api.update(previousId, { active: true }).catch(() => undefined);
+      }
+    }
+    if (failure !== null) {
+      const message = failure instanceof Error ? failure.message : String(failure);
+      throw new WebFault(
+        "WEB_PAGE_ERROR",
+        `无法截取标签页画面：${message}（浏览器窗口可能已最小化或被系统隐藏）`,
+      );
+    }
+    const comma = dataUrl.indexOf(",");
+    const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+    if (base64 === "") {
+      throw new WebFault("WEB_PAGE_ERROR", "浏览器未返回截图图像数据");
+    }
+    return { base64, mimeType: "image/png" };
   }
 
   has(tabId: number): boolean {

@@ -5,6 +5,8 @@
   const input = document.getElementById("mock-input");
   const sendButton = document.getElementById("mock-send");
   const hint = document.getElementById("hint");
+  const attachments = document.getElementById("mock-attachments");
+  const fileInput = document.getElementById("mock-file");
   const workdir = typeof window.__MOCK_WORKDIR__ === "string" ? window.__MOCK_WORKDIR__ : "";
 
   const log = [];
@@ -12,6 +14,30 @@
   hint.textContent = `授权目录：${workdir}`;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function renderAttachmentChips(files) {
+    if (!attachments) {
+      return;
+    }
+    attachments.textContent = "";
+    for (const file of files) {
+      const chip = document.createElement("span");
+      chip.className = "attachment";
+      chip.textContent = `${file.name}（${file.size} 字节）`;
+      attachments.append(chip);
+    }
+  }
+
+  if (fileInput) {
+    fileInput.addEventListener("change", () => {
+      const files = Array.from(fileInput.files || []);
+      log.push({
+        type: "attach",
+        files: files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
+      });
+      renderAttachmentChips(files);
+    });
+  }
 
   function appendUser(text) {
     const node = document.createElement("div");
@@ -41,6 +67,10 @@
       const message = payload && payload.error ? payload.error.message : "未拿到执行结果";
       return `工具调用失败：${message}`;
     }
+    if (payload.tool === "fs_read_image") {
+      const image = payload.data && typeof payload.data === "object" ? payload.data : {};
+      return `已收到图片 ${image.fileName ?? "未知文件"}（${image.sizeBytes ?? 0} 字节），已作为附件回填。`;
+    }
     const data = payload.data && typeof payload.data === "object" ? payload.data : {};
     const entries = Array.isArray(data.entries) ? data.entries : [];
     const files = entries.filter((entry) => entry.type === "file");
@@ -60,11 +90,23 @@
   function decide(userText) {
     const payload = extractResultPayload(userText);
     if (payload !== null) {
-      log.push({ type: "result", ok: payload.ok === true, tool: payload.tool });
+      log.push({
+        type: "result",
+        ok: payload.ok === true,
+        tool: payload.tool,
+        hasRawBase64: /[A-Za-z0-9+/]{200,}/.test(JSON.stringify(payload)),
+      });
       return { kind: "final", text: buildFinalAnswer(payload) };
     }
     if (userText.includes("pc-bridge-call")) {
       return { kind: "final", text: "已收到工具协议说明，我知道了。" };
+    }
+    if (/图片|看图|截图|image|png/i.test(userText)) {
+      const call = { tool: "fs_read_image", args: { path: `${workdir}/sample.png` } };
+      log.push({ type: "call", tool: call.tool });
+      const intro = "我来看一下这张图片。";
+      const raw = `${intro}\n\n\`\`\`pc-bridge-call\n${JSON.stringify(call, null, 2)}\n\`\`\``;
+      return { kind: "call", intro, call, raw };
     }
     if (/文件|目录|file|folder|list/i.test(userText)) {
       const call = { tool: "fs_list_dir", args: { path: workdir, depth: 1 } };

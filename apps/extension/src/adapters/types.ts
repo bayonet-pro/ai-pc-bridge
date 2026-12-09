@@ -9,6 +9,7 @@ export interface SiteAdapter {
   isGenerating(): boolean;
   inputElement(): HTMLElement | null;
   fillInput(text: string): boolean | Promise<boolean>;
+  attachImages(files: File[]): boolean | Promise<boolean>;
   inputText(): string;
   submitInput(): boolean;
 }

@@ -102,6 +102,19 @@
       #mock-send:hover {
         background: #275fd0;
       }
+      #mock-attachments {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 6px;
+      }
+      #mock-attachments .attachment {
+        font-size: 12px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #e8f0fe;
+        border: 1px solid #c9dbfa;
+      }
     </style>
   </head>
   <body>
@@ -109,9 +122,11 @@
       <h1>Mock 网页 AI</h1>
       <p>本地验收页：网页指令 → 扩展解析 → 本机 daemon → 结果回填并渲染折叠卡片。</p>
       <p id="hint"></p>
+      <div id="mock-attachments"></div>
     </header>
     <main id="messages"></main>
     <footer>
+      <input id="mock-file" type="file" accept="image/*" multiple hidden />
       <textarea
         id="mock-input"
         rows="3"

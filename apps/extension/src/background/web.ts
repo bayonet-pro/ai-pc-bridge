@@ -1,7 +1,7 @@
 import type { AutomationAction, AutomationResponse } from "../automation/protocol.js";
 import { TAKEOVER_TTL_MS } from "../automation/protocol.js";
 import { WebFault } from "../shared/errors.js";
-import type { ManagedTabInfo, TabRegistry } from "./tabs.js";
+import type { ManagedTabInfo, TabLike, TabRegistry } from "./tabs.js";
 
 export interface TakeoverNotification {
   type: "web_takeover";
@@ -28,6 +28,13 @@ function asNumber(value: unknown, label: string): number {
     throw new WebFault("INVALID_ARGUMENT", `${label} 必须是正整数`);
   }
   return value;
+}
+
+function asCoordinate(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100_000) {
+    throw new WebFault("INVALID_ARGUMENT", `${label} 必须是非负数字`);
+  }
+  return Math.trunc(value);
 }
 
 function asString(value: unknown, label: string, max = 4000): string {
@@ -128,6 +135,12 @@ export class WebController {
       case "click": {
         return this.mutate("click", input, { handle: asString(input.handle, "handle", 8) });
       }
+      case "click_at": {
+        return this.mutate("click_at", input, {
+          x: asCoordinate(input.x, "x"),
+          y: asCoordinate(input.y, "y"),
+        });
+      }
       case "fill": {
         return this.mutate("fill", input, {
           handle: asString(input.handle, "handle", 8),
@@ -157,13 +170,32 @@ export class WebController {
           file: this.parseFile(input.file),
         });
       }
+      case "screenshot": {
+        const tabId = asNumber(input.tabId, "tabId");
+        const tab = await this.prepare(tabId);
+        const shot = await this.tabs.captureScreenshot(tabId);
+        const info = asRecord(await this.call(tabId, "ping", {}));
+        const viewport = asRecord(info.viewport);
+        return {
+          tabId,
+          url: typeof tab.url === "string" ? tab.url : "",
+          title: typeof tab.title === "string" ? tab.title : "",
+          mimeType: shot.mimeType,
+          base64: shot.base64,
+          viewport: {
+            width: typeof viewport.width === "number" ? viewport.width : 0,
+            height: typeof viewport.height === "number" ? viewport.height : 0,
+            dpr: typeof viewport.dpr === "number" ? viewport.dpr : 1,
+          },
+        };
+      }
       default:
         throw new WebFault("UNKNOWN_TOOL", `未实现的网页方法：${method}`);
     }
   }
 
   private async mutate(
-    action: "click" | "fill" | "select" | "upload",
+    action: "click" | "click_at" | "fill" | "select" | "upload",
     input: Record<string, unknown>,
     payload: Record<string, unknown>,
   ): Promise<unknown> {
@@ -181,7 +213,7 @@ export class WebController {
     return this.call(tabId, action, { ...payload, allowSensitive });
   }
 
-  private async prepare(tabId: number): Promise<void> {
+  private async prepare(tabId: number): Promise<TabLike> {
     const tab = await this.tabs.assertManaged(tabId);
     if (this.isTakenOver(tabId)) {
       throw new WebFault(
@@ -189,6 +221,7 @@ export class WebController {
         `标签页 #${tabId} 已被用户接管（${tab.url ?? "当前页面"}），AI 操作已暂停；请在页面顶部状态条点击「恢复 AI」`,
       );
     }
+    return tab;
   }
 
   private async inspectTags(tabId: number): Promise<string[]> {

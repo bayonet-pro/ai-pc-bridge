@@ -6,7 +6,7 @@ import { DEFAULT_MAX_ROUNDS, RelayController } from "../core/relay.js";
 import type { ParsedCall } from "../protocol/call-block.js";
 import { buildProtocolPrompt } from "../protocol/prompt.js";
 import type { ToolHint } from "../protocol/prompt.js";
-import type { ExecuteResult } from "../protocol/result.js";
+import type { ExecuteImage, ExecuteResult } from "../protocol/result.js";
 import { RelayStateStore } from "../protocol/state.js";
 import type {
   BridgeStatus,
@@ -62,6 +62,7 @@ const chromeTabsApi: TabsApi = {
       title: tab.title,
       active: tab.active,
       groupId: tab.groupId,
+      windowId: tab.windowId,
     };
   },
   create: async (options) => {
@@ -72,6 +73,7 @@ const chromeTabsApi: TabsApi = {
       title: tab.title,
       active: tab.active,
       groupId: tab.groupId,
+      windowId: tab.windowId,
     };
   },
   group: async ({ tabIds, groupId }) => {
@@ -95,6 +97,37 @@ const chromeTabsApi: TabsApi = {
   queryGroups: async ({ title }) => {
     const groups = await chrome.tabGroups.query(title === undefined ? {} : { title });
     return groups.map((group) => ({ id: group.id }));
+  },
+  update: async (tabId, props) => {
+    const tab = await chrome.tabs.update(tabId, props);
+    if (tab === undefined) {
+      return {};
+    }
+    return {
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      active: tab.active,
+      groupId: tab.groupId,
+      windowId: tab.windowId,
+    };
+  },
+  queryActive: async (windowId) => {
+    const [tab] = await chrome.tabs.query({ windowId, active: true });
+    if (tab === undefined) {
+      return undefined;
+    }
+    return {
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      active: tab.active,
+      groupId: tab.groupId,
+      windowId: tab.windowId,
+    };
+  },
+  captureVisibleTab: async (windowId, options) => {
+    return chrome.tabs.captureVisibleTab(windowId, options);
   },
 };
 
@@ -297,6 +330,7 @@ function toExecuteResult(payload: unknown): ExecuteResult {
     data?: unknown;
     artifacts?: unknown;
     truncated?: unknown;
+    images?: unknown;
   };
   if (entry.ok !== true) {
     return { ok: false, error: { code: "BAD_RESPONSE", message: t("工具未返回成功结果", "Tool did not return a success result") } };
@@ -309,12 +343,38 @@ function toExecuteResult(payload: unknown): ExecuteResult {
         })
         .filter((path) => path !== "")
     : undefined;
+  const images = Array.isArray(entry.images)
+    ? entry.images
+        .map((item) => toExecuteImage(item))
+        .filter((image): image is ExecuteImage => image !== null)
+    : undefined;
   return {
     ok: true,
     summary: typeof entry.summary === "string" ? entry.summary : "",
     data: entry.data,
     artifacts,
     truncated: entry.truncated === true,
+    images: images !== undefined && images.length > 0 ? images : undefined,
+  };
+}
+
+function toExecuteImage(item: unknown): ExecuteImage | null {
+  if (typeof item !== "object" || item === null) {
+    return null;
+  }
+  const record = item as Record<string, unknown>;
+  if (
+    typeof record.fileName !== "string" ||
+    typeof record.mimeType !== "string" ||
+    typeof record.base64 !== "string"
+  ) {
+    return null;
+  }
+  return {
+    fileName: record.fileName,
+    mimeType: record.mimeType,
+    base64: record.base64,
+    sizeBytes: typeof record.sizeBytes === "number" ? record.sizeBytes : 0,
   };
 }
 

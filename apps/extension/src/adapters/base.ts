@@ -1,4 +1,5 @@
 import {
+  attachFiles,
   detectGenerating,
   extractMessageText,
   humanType,
@@ -73,6 +74,10 @@ export class DomSiteAdapter implements SiteAdapter {
   fillInput(text: string): Promise<boolean> {
     const input = this.inputElement();
     return input === null ? Promise.resolve(false) : humanType(input, text);
+  }
+
+  attachImages(files: File[]): boolean {
+    return attachFiles(document, this.inputElement(), files);
   }
 
   inputText(): string {
