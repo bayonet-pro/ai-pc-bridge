@@ -4,6 +4,7 @@ import { t } from "../i18n.js";
 import type { AutomationAction } from "../automation/protocol.js";
 import { DEFAULT_MAX_ROUNDS, RelayController } from "../core/relay.js";
 import type { ParsedCall } from "../protocol/call-block.js";
+import { containsCallBlock } from "../protocol/call-block.js";
 import { buildProtocolPrompt } from "../protocol/prompt.js";
 import type { ToolHint } from "../protocol/prompt.js";
 import type { ExecuteImage, ExecuteResult } from "../protocol/result.js";
@@ -439,7 +440,28 @@ function emptyOutcome(error: string, conversation: string): HandleMessageRespons
   };
 }
 
-async function handleRequest(message: ExtensionRequest): Promise<ExtensionResponse> {
+// 自动化可能把「AI 格子」标签页留在前台；执行结束后切回发起指令的对话标签页，
+// 只在当前前台标签属于「AI 格子」时才切回，避免打断用户主动切换的页面
+async function focusChatTab(tabId: number): Promise<void> {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.active === true || typeof tab.windowId !== "number") {
+      return;
+    }
+    const [active] = await chrome.tabs.query({ windowId: tab.windowId, active: true });
+    if (active?.id === undefined || !tabRegistry.has(active.id)) {
+      return;
+    }
+    await chrome.tabs.update(tabId, { active: true });
+  } catch {
+    // 标签页已关闭或不可访问时忽略
+  }
+}
+
+async function handleRequest(
+  message: ExtensionRequest,
+  senderTabId?: number,
+): Promise<ExtensionResponse> {
   await ensureReady();
   switch (message.type) {
     case "bridge:status":
@@ -494,7 +516,14 @@ async function handleRequest(message: ExtensionRequest): Promise<ExtensionRespon
           conversation,
         );
       }
+      // AI 发起新一轮工具调用：解除上一轮的「接管」暂停，终止/暂停仍需用户手动恢复
+      if (containsCallBlock(text) && !relay.paused) {
+        await webController.resumeForNewRound();
+      }
       const outcome = await relay.handleMessage(conversation, text);
+      if (outcome.executed.length > 0 && typeof senderTabId === "number") {
+        await focusChatTab(senderTabId);
+      }
       return {
         ok: true,
         executed: outcome.executed,
@@ -597,7 +626,7 @@ function isExtensionRequest(value: unknown): value is ExtensionRequest {
 
 interface AutomationEventMessage {
   type: typeof AUTOMATION_EVENT;
-  event: "takeover" | "abort" | "resume";
+  event: "takeover" | "abort" | "pause" | "resume";
   url?: string;
 }
 
@@ -608,7 +637,10 @@ function isAutomationEvent(value: unknown): value is AutomationEventMessage {
   const record = value as { type?: unknown; event?: unknown };
   return (
     record.type === AUTOMATION_EVENT &&
-    (record.event === "takeover" || record.event === "abort" || record.event === "resume")
+    (record.event === "takeover" ||
+      record.event === "abort" ||
+      record.event === "pause" ||
+      record.event === "resume")
   );
 }
 
@@ -629,11 +661,11 @@ function ensureReady(): Promise<void> {
   return ready;
 }
 
-chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
   if (!isExtensionRequest(message)) {
     return false;
   }
-  void handleRequest(message)
+  void handleRequest(message, sender.tab?.id)
     .then((response) => {
       sendResponse(response);
     })

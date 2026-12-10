@@ -155,6 +155,25 @@ try {
   const tools = await toolResponse.json().catch(() => null);
   check("网关工具清单可用（含 office_write_excel）", Array.isArray(tools?.tools) && tools.tools.some((tool) => tool.name === "office_write_excel"));
 
+  const bypassRoundTrip = await (async () => {
+    const on = await fetch(`http://127.0.0.1:${runtime.port}/approval-bypass?token=${runtime.token}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    }).catch(() => null);
+    const state = await fetch(`http://127.0.0.1:${runtime.port}/state?token=${runtime.token}`)
+      .then((response) => response.json())
+      .catch(() => null);
+    const ok = on !== null && on.ok && state?.highRiskBypass === true;
+    await fetch(`http://127.0.0.1:${runtime.port}/approval-bypass?token=${runtime.token}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    }).catch(() => null);
+    return ok;
+  })();
+  check("高危自动通过开关可开启并反映在 /state", bypassRoundTrip);
+
   check(
     "控制台日志显示网关启动",
     logs.some((line) => line.includes("网关已启动")),

@@ -10,6 +10,7 @@ export interface DesktopConfig {
   emergencyAccelerator: string;
   gatewayPort: number | null;
   gatewayToken: string | null;
+  autoApproveHighRisk: boolean;
 }
 
 export const DEFAULT_CONFIG: DesktopConfig = {
@@ -18,6 +19,7 @@ export const DEFAULT_CONFIG: DesktopConfig = {
   emergencyAccelerator: DEFAULT_EMERGENCY_ACCELERATOR,
   gatewayPort: null,
   gatewayToken: null,
+  autoApproveHighRisk: false,
 };
 
 const MODES: readonly PermissionMode[] = ["readonly", "assist", "auto"];
@@ -70,7 +72,16 @@ export function normalizeConfig(raw: unknown): DesktopConfig {
     typeof record.gatewayToken === "string" && /^[0-9a-f]{32,}$/i.test(record.gatewayToken.trim())
       ? record.gatewayToken.trim()
       : null;
-  return { mode, whitelist, emergencyAccelerator, gatewayPort, gatewayToken };
+  const autoApproveHighRisk =
+    typeof record.autoApproveHighRisk === "boolean" ? record.autoApproveHighRisk : false;
+  return {
+    mode,
+    whitelist,
+    emergencyAccelerator,
+    gatewayPort,
+    gatewayToken,
+    autoApproveHighRisk,
+  };
 }
 
 export class ConfigStore {

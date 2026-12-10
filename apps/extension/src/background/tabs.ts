@@ -15,6 +15,10 @@ export interface TabLike {
 }
 
 export const CAPTURE_SETTLE_MS = 350;
+// 用户拖动标签页时 Chrome 会临时拒绝标签操作（Tabs cannot be edited right now），稍等后自动重试
+const CAPTURE_MAX_ATTEMPTS = 3;
+const CAPTURE_RETRY_DELAY_MS = 700;
+const TAB_DRAG_ERROR = /cannot be edited right now|dragging a tab/i;
 
 export interface ScreenshotPayload {
   base64: string;
@@ -193,7 +197,34 @@ export class TabRegistry {
     if (typeof windowId !== "number") {
       throw new WebFault("WEB_PAGE_ERROR", "浏览器未返回标签页所在窗口，无法截图");
     }
-    const wasActive = tab.active === true;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < CAPTURE_MAX_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) {
+        await this.wait(CAPTURE_RETRY_DELAY_MS);
+      }
+      try {
+        return await this.captureOnce(tabId, windowId);
+      } catch (error) {
+        if (error instanceof WebFault) {
+          throw error;
+        }
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (!TAB_DRAG_ERROR.test(message)) {
+          break;
+        }
+      }
+    }
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new WebFault(
+      "WEB_PAGE_ERROR",
+      `无法截取标签页画面：${message}（浏览器窗口可能已最小化或被系统隐藏）`,
+    );
+  }
+
+  private async captureOnce(tabId: number, windowId: number): Promise<ScreenshotPayload> {
+    const current = await this.api.get(tabId);
+    const wasActive = current.active === true;
     let previousId: number | undefined;
     if (!wasActive) {
       try {
@@ -219,11 +250,7 @@ export class TabRegistry {
       }
     }
     if (failure !== null) {
-      const message = failure instanceof Error ? failure.message : String(failure);
-      throw new WebFault(
-        "WEB_PAGE_ERROR",
-        `无法截取标签页画面：${message}（浏览器窗口可能已最小化或被系统隐藏）`,
-      );
+      throw failure instanceof Error ? failure : new Error(String(failure));
     }
     const comma = dataUrl.indexOf(",");
     const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";

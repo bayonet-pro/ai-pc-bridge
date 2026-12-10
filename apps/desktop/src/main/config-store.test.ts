@@ -31,6 +31,7 @@ describe("DesktopConfig", () => {
       emergencyAccelerator: "CommandOrControl+Shift+X",
       gatewayPort: 47821,
       gatewayToken: "a".repeat(64),
+      autoApproveHighRisk: true,
     });
 
     const reopened = new ConfigStore(store.path);
@@ -39,6 +40,14 @@ describe("DesktopConfig", () => {
     expect(restored.whitelist).toEqual(["D:\\work"]);
     expect(restored.gatewayPort).toBe(47821);
     expect(restored.gatewayToken).toBe("a".repeat(64));
+    expect(restored.autoApproveHighRisk).toBe(true);
+  });
+
+  it("高危自动通过默认关闭，非法值回退为关闭", async () => {
+    const store = await makeStore();
+    expect((await store.load()).autoApproveHighRisk).toBe(false);
+    const config = normalizeConfig({ autoApproveHighRisk: "yes" });
+    expect(config.autoApproveHighRisk).toBe(false);
   });
 
   it("写入内容为可读 JSON", async () => {

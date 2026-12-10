@@ -14,7 +14,7 @@ export interface BridgeStatus {
   emergency: boolean;
   enabled: boolean;
   paused: boolean;
-  maxRounds: number;
+  maxRounds: number | null;
   tools: ToolHint[];
   whitelist: string[];
   lastError?: string;

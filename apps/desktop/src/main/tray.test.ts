@@ -12,6 +12,8 @@ const baseSnapshot = (patch: Partial<DesktopSnapshot> = {}): DesktopSnapshot => 
   runtime: { port: 12345, pid: 42 },
   token: "a".repeat(64),
   hotkey: { accelerator: "CommandOrControl+Shift+X", registered: true },
+  autoLaunch: false,
+  autoApproveHighRisk: false,
   pendingApprovals: [],
   steps: [],
   audit: [],

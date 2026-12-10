@@ -1,9 +1,10 @@
-import { parseCallBlocks } from "../protocol/call-block.js";
+import { fingerprintBlock, parseCallBlocks } from "../protocol/call-block.js";
 import type { ParsedCall } from "../protocol/call-block.js";
 import type { ExecuteResult } from "../protocol/result.js";
 import type { RelayStateStore } from "../protocol/state.js";
 
-export const DEFAULT_MAX_ROUNDS = 10;
+// null 表示不限回合；仍可用 paused/急停中止接力
+export const DEFAULT_MAX_ROUNDS: number | null = null;
 
 export type SkipReason = "duplicate" | "paused" | "round_limit" | "invalid";
 
@@ -23,13 +24,13 @@ export interface RelayOutcome {
 export interface RelayOptions {
   store: RelayStateStore;
   execute: (call: ParsedCall) => Promise<ExecuteResult>;
-  maxRounds?: number;
+  maxRounds?: number | null;
 }
 
 export class RelayController {
   readonly store: RelayStateStore;
   private readonly execute: (call: ParsedCall) => Promise<ExecuteResult>;
-  private readonly maxRounds: number;
+  private readonly maxRounds: number | null;
 
   constructor(options: RelayOptions) {
     this.store = options.store;
@@ -86,7 +87,7 @@ export class RelayController {
         limitReached: false,
       };
     }
-    if (roundsBefore >= this.maxRounds) {
+    if (this.maxRounds !== null && roundsBefore >= this.maxRounds) {
       return {
         executed: [],
         skipped: [
@@ -99,8 +100,10 @@ export class RelayController {
     }
 
     const executed: Array<{ call: ParsedCall; result: ExecuteResult }> = [];
+    // 去重键带上整条消息指纹：同一条消息重扫/刷新不重跑，但 AI 在新消息里重试同一调用会再次执行
+    const messageKey = fingerprintBlock(text, 0);
     for (const call of calls) {
-      const key = `${conversation}|${call.fingerprint}`;
+      const key = `${conversation}|${messageKey}|${call.fingerprint}`;
       if (this.store.isProcessed(key)) {
         skipped.push({ raw: call.raw, reason: "duplicate" });
         continue;
@@ -117,7 +120,7 @@ export class RelayController {
       executed,
       skipped,
       roundsUsed,
-      limitReached: roundsUsed >= this.maxRounds,
+      limitReached: this.maxRounds !== null && roundsUsed >= this.maxRounds,
     };
   }
 }

@@ -31,6 +31,8 @@ import { createApprovalWindow, createMainWindow, positionBottomRight } from "./w
 const SIMULATED_COMMAND = "echo Remove-Item -Recurse";
 const AUDIT_LIMIT = 100;
 const APP_USER_MODEL_ID = "com.aipcbridge.desktop";
+const LAUNCH_HIDDEN_ARGS = ["--hidden"];
+const launchedHidden = process.argv.includes("--hidden");
 
 let locale: Locale = "zh";
 let text = mainMessages(locale);
@@ -50,6 +52,33 @@ let broadcastTimer: NodeJS.Timeout | null = null;
 let auditTimer: NodeJS.Timeout | null = null;
 
 const normalIcon = (): Electron.NativeImage => nativeImage.createFromBuffer(createIconPng(64));
+
+function readAutoLaunch(): boolean {
+  try {
+    return app.getLoginItemSettings({ path: process.execPath, args: LAUNCH_HIDDEN_ARGS }).openAtLogin;
+  } catch {
+    return false;
+  }
+}
+
+function applyAutoLaunch(enabled: boolean): void {
+  app.setLoginItemSettings({
+    openAtLogin: enabled,
+    path: process.execPath,
+    args: LAUNCH_HIDDEN_ARGS,
+  });
+}
+
+async function pushHighRiskBypass(enabled: boolean): Promise<void> {
+  if (!client?.isConnected) {
+    return;
+  }
+  try {
+    await client.request("approval.bypass", { enabled });
+  } catch {
+    // 连接刚建立时可能尚未就绪，下次连接或手动切换会再次同步
+  }
+}
 
 function notify(title: string, body: string): void {
   if (Notification.isSupported()) {
@@ -232,6 +261,7 @@ async function startGateway(): Promise<void> {
       onStatus: (status, message) => {
         if (status === "connected") {
           store.patch({ status: "connected", statusMessage: undefined });
+          void pushHighRiskBypass(settings.autoApproveHighRisk);
           void refreshAudit();
         } else if (status === "disconnected") {
           store.patch({ status: "disconnected", statusMessage: message ?? text.gatewayDisconnected });
@@ -264,6 +294,34 @@ async function setMode(mode: PermissionMode): Promise<ActionResult> {
   }
   broadcast();
   return { ok: true };
+}
+
+async function setAutoLaunch(enabled: boolean): Promise<ActionResult> {
+  try {
+    applyAutoLaunch(enabled);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: text.autoLaunchFailed(message) };
+  }
+  const actual = readAutoLaunch();
+  store.patch({ autoLaunch: actual });
+  broadcast();
+  return { ok: true, message: actual ? text.autoLaunchOn : text.autoLaunchOff };
+}
+
+async function setAutoApproveHighRisk(enabled: boolean): Promise<ActionResult> {
+  if (client?.isConnected) {
+    try {
+      await client.request("approval.bypass", { enabled });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: text.bypassFailed(message) };
+    }
+  }
+  settings = await configStore.update({ autoApproveHighRisk: enabled });
+  store.patch({ autoApproveHighRisk: enabled });
+  broadcast();
+  return { ok: true, message: enabled ? text.bypassOn : text.bypassOff };
 }
 
 async function addWhitelist(dir: string): Promise<ActionResult> {
@@ -409,6 +467,10 @@ async function quitApp(): Promise<void> {
 function registerIpc(): void {
   ipcMain.handle(IPC_CHANNELS.getSnapshot, () => snapshot());
   ipcMain.handle(IPC_CHANNELS.setMode, (_event, mode: PermissionMode) => setMode(mode));
+  ipcMain.handle(IPC_CHANNELS.setAutoLaunch, (_event, enabled: boolean) => setAutoLaunch(enabled));
+  ipcMain.handle(IPC_CHANNELS.setAutoApproveHighRisk, (_event, enabled: boolean) =>
+    setAutoApproveHighRisk(enabled),
+  );
   ipcMain.handle(IPC_CHANNELS.pickDirectory, async () => {
     const result = await dialog.showOpenDialog({
       title: text.pickDirectoryTitle,
@@ -482,6 +544,8 @@ async function bootstrap(): Promise<void> {
     whitelist: settings.whitelist,
     hotkey,
     locale,
+    autoLaunch: readAutoLaunch(),
+    autoApproveHighRisk: settings.autoApproveHighRisk,
   });
   if (!hotkey.registered && hotkey.message) {
     notify(text.hotkeyUnavailableTitle, hotkey.message);
@@ -510,10 +574,15 @@ async function bootstrap(): Promise<void> {
       statusMessage: text.unconfiguredMessage,
     });
     broadcast();
-    mainWindow.show();
+    if (!launchedHidden) {
+      mainWindow.show();
+    }
     return;
   }
   await startGateway();
+  if (!launchedHidden) {
+    mainWindow.show();
+  }
 }
 
 app.on("window-all-closed", () => {
@@ -525,6 +594,10 @@ app.on("activate", () => openPanel());
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => openPanel());
+  app.on("second-instance", (_event, argv) => {
+    if (!argv.includes("--hidden")) {
+      openPanel();
+    }
+  });
   void app.whenReady().then(bootstrap);
 }

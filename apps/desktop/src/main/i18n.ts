@@ -32,6 +32,12 @@ export interface MainMessages {
   unconfiguredMessage: string;
   panelTitle: string;
   approvalTitle: string;
+  autoLaunchOn: string;
+  autoLaunchOff: string;
+  autoLaunchFailed: (message: string) => string;
+  bypassOn: string;
+  bypassOff: string;
+  bypassFailed: (message: string) => string;
 }
 
 const ZH: MainMessages = {
@@ -66,6 +72,12 @@ const ZH: MainMessages = {
   unconfiguredMessage: "请先在主面板添加允许 AI 访问的文件夹",
   panelTitle: "AI PC Bridge 控制面板",
   approvalTitle: "AI PC Bridge 高危操作确认",
+  autoLaunchOn: "已开启开机启动（静默进托盘）",
+  autoLaunchOff: "已关闭开机启动",
+  autoLaunchFailed: (message) => `设置开机启动失败：${message}`,
+  bypassOn: "高危自动通过已开启：高危操作不再弹审批，直接执行",
+  bypassOff: "高危自动通过已关闭：高危操作恢复人工审批",
+  bypassFailed: (message) => `高危自动通过设置失败：${message}`,
 };
 
 const EN: MainMessages = {
@@ -100,6 +112,12 @@ const EN: MainMessages = {
   unconfiguredMessage: "Add a folder that AI is allowed to access in the main panel first",
   panelTitle: "AI PC Bridge Control Panel",
   approvalTitle: "AI PC Bridge High-Risk Action",
+  autoLaunchOn: "Auto-start enabled (starts silently to the tray)",
+  autoLaunchOff: "Auto-start disabled",
+  autoLaunchFailed: (message) => `Failed to set auto-start: ${message}`,
+  bypassOn: "High-risk auto-approve enabled: high-risk actions run without a prompt",
+  bypassOff: "High-risk auto-approve disabled: high-risk actions need approval again",
+  bypassFailed: (message) => `Failed to set high-risk auto-approve: ${message}`,
 };
 
 export function mainMessages(locale: Locale): MainMessages {

@@ -542,6 +542,31 @@ describe("本地网关 WebSocket 协议", () => {
     await desktop.request("permission.set", { mode: "auto" });
   });
 
+  it("高危自动通过：approval.bypass 开启后高危命令直接执行并记录 auto_bypass", async () => {
+    const desktop = await connect("desktop");
+    await desktop.request("permission.set", { mode: "assist" });
+    expect(await desktop.request("approval.bypass", { enabled: true })).toEqual({ enabled: true });
+    const enabledState = (await desktop.request("state.get")) as { highRiskBypass: boolean };
+    expect(enabledState.highRiskBypass).toBe(true);
+
+    const resolved = desktop.waitForEvent<{ decision: string; decidedBy: string }>(
+      (event) => event.type === "approval_resolved",
+    );
+    const result = (await desktop.request("tool.call", {
+      tool: "shell_run",
+      args: { command: "echo Remove-Item -Recurse", cwd: work },
+    })) as { result: { ok: boolean } };
+    expect(result.result.ok).toBe(true);
+    const event = await resolved;
+    expect(event.decision).toBe("approve_once");
+    expect(event.decidedBy).toBe("auto_bypass");
+
+    await desktop.request("approval.bypass", { enabled: false });
+    const disabledState = (await desktop.request("state.get")) as { highRiskBypass: boolean };
+    expect(disabledState.highRiskBypass).toBe(false);
+    await desktop.request("permission.set", { mode: "auto" });
+  });
+
   it("chain.run 逐步广播 task_step_update，中间高危步骤仍需审批", async () => {
     const desktop = await connect("desktop");
     const chainPromise = desktop.request("chain.run", {

@@ -110,4 +110,40 @@ describe("ApprovalQueue", () => {
     expect(onResolved).toHaveBeenCalledTimes(1);
     expect(onResolved.mock.calls[0]?.[1]).toMatchObject({ decision: "approve_once" });
   });
+
+  it("高危自动通过开启时高风险审批直接放行，不进挂起队列", async () => {
+    const onPending = vi.fn();
+    const onResolved = vi.fn();
+    const queue = new ApprovalQueue({ onPending, onResolved });
+    queue.setHighRiskBypass(true);
+    expect(queue.isHighRiskBypassEnabled).toBe(true);
+    const outcome = await queue.request({ ...sampleInput, riskLevel: "high" });
+    expect(outcome).toMatchObject({ decision: "approve_once", decidedBy: "auto_bypass" });
+    const critical = await queue.request({ ...sampleInput, riskLevel: "critical" });
+    expect(critical).toMatchObject({ decision: "approve_once", decidedBy: "auto_bypass" });
+    expect(queue.size).toBe(0);
+    expect(onPending).not.toHaveBeenCalled();
+    expect(onResolved).toHaveBeenCalledTimes(2);
+    expect(onResolved.mock.calls[0]?.[1]).toMatchObject({ decidedBy: "auto_bypass" });
+  });
+
+  it("高危自动通过只影响 high 及以上风险，中风险仍正常挂起", async () => {
+    const queue = new ApprovalQueue();
+    queue.setHighRiskBypass(true);
+    const pending = queue.request(sampleInput);
+    const id = await waitForPending(queue);
+    expect(queue.find(id)?.riskLevel).toBe("medium");
+    queue.resolve(id, "deny");
+    await expect(pending).resolves.toMatchObject({ decision: "deny" });
+  });
+
+  it("关闭高危自动通过后高风险审批恢复挂起", async () => {
+    const queue = new ApprovalQueue();
+    queue.setHighRiskBypass(true);
+    queue.setHighRiskBypass(false);
+    const pending = queue.request({ ...sampleInput, riskLevel: "high" });
+    const id = await waitForPending(queue);
+    queue.resolve(id, "approve_once");
+    await expect(pending).resolves.toMatchObject({ decision: "approve_once", decidedBy: "user" });
+  });
 });

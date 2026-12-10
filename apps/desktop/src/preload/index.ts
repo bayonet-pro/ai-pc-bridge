@@ -29,6 +29,9 @@ const api: DesktopApi = {
   startPairing: () => invoke<ActionResult>(IPC_CHANNELS.startPairing),
   simulateApproval: () => invoke<ActionResult>(IPC_CHANNELS.simulateApproval),
   refreshAudit: () => invoke<ActionResult>(IPC_CHANNELS.refreshAudit),
+  setAutoLaunch: (enabled) => invoke<ActionResult>(IPC_CHANNELS.setAutoLaunch, enabled),
+  setAutoApproveHighRisk: (enabled) =>
+    invoke<ActionResult>(IPC_CHANNELS.setAutoApproveHighRisk, enabled),
 };
 
 contextBridge.exposeInMainWorld("bridge", api);

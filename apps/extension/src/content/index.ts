@@ -190,10 +190,13 @@ async function start(adapter: SiteAdapter): Promise<void> {
       });
     }
     if (response.limitReached) {
+      const limit = status?.maxRounds;
+      const suffixZh = limit === null || limit === undefined ? "" : `（${limit} 轮）`;
+      const suffixEn = limit === null || limit === undefined ? "" : ` (${limit})`;
       ui.notify(
         t(
-          `已达到连续接力上限（${status?.maxRounds ?? 10} 轮），自动执行已停止；发送新消息即可重置。`,
-          `Relay round limit reached (${status?.maxRounds ?? 10}); automatic execution stopped. Send a new message to reset.`,
+          `已达到连续接力上限${suffixZh}，自动执行已停止；发送新消息即可重置。`,
+          `Relay round limit reached${suffixEn}; automatic execution stopped. Send a new message to reset.`,
         ),
         "warn",
       );

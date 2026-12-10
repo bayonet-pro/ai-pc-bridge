@@ -9,7 +9,7 @@ import type {
 import { tr } from "../i18n.js";
 
 export type ApprovalDecisionKind = "approve_once" | "deny" | "takeover";
-export type ApprovalDecider = "user" | "timeout" | "emergency_stop";
+export type ApprovalDecider = "user" | "timeout" | "emergency_stop" | "auto_bypass";
 
 export interface ApprovalOutcome {
   approvalId: string;
@@ -57,6 +57,7 @@ export class ApprovalQueue {
   private readonly onPending?: (request: ApprovalRequest) => void;
   private readonly onResolved?: (request: ApprovalRequest, outcome: ApprovalOutcome) => void;
   private readonly now: () => Date;
+  private highRiskBypass = false;
 
   constructor(options: ApprovalQueueOptions = {}) {
     const countdown = options.defaultCountdownSeconds ?? DEFAULT_COUNTDOWN_SECONDS;
@@ -70,6 +71,14 @@ export class ApprovalQueue {
 
   get size(): number {
     return this.entries.size;
+  }
+
+  get isHighRiskBypassEnabled(): boolean {
+    return this.highRiskBypass;
+  }
+
+  setHighRiskBypass(enabled: boolean): void {
+    this.highRiskBypass = enabled;
   }
 
   pending(): ApprovalRequest[] {
@@ -116,6 +125,21 @@ export class ApprovalQueue {
       ...(options.autoApproveOnTimeout === true ? { autoApproveOnTimeout: true } : {}),
       createdAt: this.now(),
     };
+
+    if (this.highRiskBypass && (input.riskLevel === "high" || input.riskLevel === "critical")) {
+      const outcome: ApprovalOutcome = {
+        approvalId: request.id,
+        decision: "approve_once",
+        decidedBy: "auto_bypass",
+        reason: tr(
+          "高危自动通过开关已开启，直接放行",
+          "High-risk auto-approve is on; approved automatically",
+        ),
+      };
+      this.onResolved?.(request, outcome);
+      this.events.emit("resolved", request, outcome);
+      return Promise.resolve(outcome);
+    }
 
     return new Promise<ApprovalOutcome>((resolve) => {
       const timer = setTimeout(() => {

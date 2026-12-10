@@ -25,6 +25,8 @@ export interface SafetyRuntime {
   audit: AuditLogger;
   getMode: () => PermissionMode;
   setMode: (mode: PermissionMode) => void;
+  getHighRiskBypass: () => boolean;
+  setHighRiskBypass: (enabled: boolean) => void;
   stop: (reason?: string) => { aborted: number; rejected: number };
   reset: () => void;
 }
@@ -47,6 +49,10 @@ export function createSafetyRuntime(options: SafetyRuntimeOptions = {}): SafetyR
     getMode: () => policy.mode,
     setMode: (mode) => {
       policy.setMode(mode);
+    },
+    getHighRiskBypass: () => approvals.isHighRiskBypassEnabled,
+    setHighRiskBypass: (enabled) => {
+      approvals.setHighRiskBypass(enabled);
     },
     stop: (reason) => emergency.trigger(reason),
     reset: () => {

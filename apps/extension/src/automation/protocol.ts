@@ -10,7 +10,8 @@ export type AutomationAction =
   | "fill"
   | "select"
   | "scroll"
-  | "upload";
+  | "upload"
+  | "resume";
 
 export interface AutomationRequest {
   type: typeof AUTOMATION_MESSAGE;
@@ -27,7 +28,7 @@ export type AutomationResponse =
   | { ok: true; data: unknown }
   | { ok: false; error: AutomationError };
 
-export type AutomationEventName = "takeover" | "abort" | "resume";
+export type AutomationEventName = "takeover" | "abort" | "pause" | "resume";
 
 export interface AutomationEvent {
   type: typeof AUTOMATION_EVENT;

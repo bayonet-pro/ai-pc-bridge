@@ -96,6 +96,28 @@ export function Panel({ snapshot }: PanelProps) {
             </button>
           ))}
         </div>
+        <div className={`setting-row${snapshot.autoApproveHighRisk ? " danger-on" : ""}`}>
+          <div className="setting-text">
+            <strong>
+              {text.bypassTitle}
+              <span className={`badge ${snapshot.autoApproveHighRisk ? "badge-danger" : ""}`}>
+                {snapshot.autoApproveHighRisk ? text.bypassOn : text.bypassOff}
+              </span>
+            </strong>
+            <p className={`hint${snapshot.autoApproveHighRisk ? " warn" : ""}`}>{text.bypassHint}</p>
+          </div>
+          <button
+            type="button"
+            className={`btn${snapshot.autoApproveHighRisk ? " danger" : ""}`}
+            onClick={() =>
+              void window.bridge
+                .setAutoApproveHighRisk(!snapshot.autoApproveHighRisk)
+                .then((r) => report(r, snapshot.autoApproveHighRisk ? text.bypassOff : text.bypassOn))
+            }
+          >
+            {snapshot.autoApproveHighRisk ? text.bypassDisable : text.bypassEnable}
+          </button>
+        </div>
         <p className="hint">
           {text.hotkeyPrefix}
           <code>{snapshot.hotkey.accelerator}</code>
@@ -164,6 +186,29 @@ export function Panel({ snapshot }: PanelProps) {
           </button>
         </section>
       </div>
+
+      <section className="card">
+        <h2>{text.startupTitle}</h2>
+        <div className="setting-row">
+          <div className="setting-text">
+            <span className={`badge ${snapshot.autoLaunch ? "badge-on" : ""}`}>
+              {snapshot.autoLaunch ? text.startupOn : text.startupOff}
+            </span>
+            <p className="hint">{text.startupHint}</p>
+          </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() =>
+              void window.bridge
+                .setAutoLaunch(!snapshot.autoLaunch)
+                .then((r) => report(r, snapshot.autoLaunch ? text.startupOff : text.startupOn))
+            }
+          >
+            {snapshot.autoLaunch ? text.startupDisable : text.startupEnable}
+          </button>
+        </div>
+      </section>
 
       <section className="card grow">
         <div className="tabs">

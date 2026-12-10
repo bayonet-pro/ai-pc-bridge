@@ -32,7 +32,7 @@ import {
 } from "./runtime-file.js";
 import type { RuntimeInfo } from "./runtime-file.js";
 
-const VERSION = "0.1.3";
+const VERSION = "0.1.4";
 const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 const HELLO_TIMEOUT_MS = 5_000;
@@ -70,6 +70,8 @@ const ApprovalBody = z.object({
   decision: z.enum(["approve_once", "deny", "takeover"]),
 });
 
+const ApprovalBypassBody = z.object({ enabled: z.boolean() });
+
 const EmergencyBody = z.object({ reason: z.string().min(1).optional() });
 
 const AuditBody = z.object({ limit: z.number().int().min(1).max(500).default(50) });
@@ -104,6 +106,7 @@ export interface GatewayState {
   emergency: { triggered: boolean; since?: string };
   clients: { desktop: number; extension: number };
   pendingApprovals: ApprovalRequest[];
+  highRiskBypass: boolean;
   tools: Array<{ name: string; riskLevel: string; readOnly: boolean }>;
 }
 
@@ -396,6 +399,7 @@ export class LocalGateway implements Gateway {
         extension: clients.filter((client) => client.role === "extension").length,
       },
       pendingApprovals: this.safety.approvals.pending(),
+      highRiskBypass: this.safety.getHighRiskBypass(),
       tools: listTools().map((descriptor) => ({
         name: descriptor.name,
         riskLevel: descriptor.riskLevel,
@@ -684,6 +688,11 @@ export class LocalGateway implements Gateway {
         }
         return { resolved: true };
       }
+      case "approval.bypass": {
+        const body = ApprovalBypassBody.parse(params ?? {});
+        this.safety.setHighRiskBypass(body.enabled);
+        return { enabled: body.enabled };
+      }
       case "emergency.stop": {
         const body = EmergencyBody.parse(params ?? {});
         return this.triggerEmergency(body.reason);
@@ -775,6 +784,12 @@ export class LocalGateway implements Gateway {
           const parsed = ApprovalBody.parse(body);
           const resolved = this.resolveApproval(parsed.approvalId, parsed.decision);
           sendJson(res, resolved ? 200 : 404, { resolved });
+          return;
+        }
+        case "/approval-bypass": {
+          const parsed = ApprovalBypassBody.parse(body);
+          this.safety.setHighRiskBypass(parsed.enabled);
+          sendJson(res, 200, { enabled: parsed.enabled });
           return;
         }
         case "/emergency/stop": {
@@ -1007,7 +1022,9 @@ export class LocalGateway implements Gateway {
       return;
     }
     const action =
-      record.action === "abort" || record.action === "resume" ? record.action : "takeover";
+      record.action === "abort" || record.action === "resume" || record.action === "pause"
+        ? record.action
+        : "takeover";
     this.events.emit({
       type: "web_takeover",
       tabId: record.tabId,
@@ -1017,7 +1034,8 @@ export class LocalGateway implements Gateway {
     });
     void this.safety.audit.log({
       type: "emergency",
-      action: action === "resume" ? "web_resume" : "web_takeover",
+      action:
+        action === "resume" ? "web_resume" : action === "pause" ? "web_pause" : "web_takeover",
       summary: tr(
         `用户接管 AI 格子标签页 #${record.tabId}（${action}）`,
         `User took over AI pane tab #${record.tabId} (${action})`,

@@ -42,7 +42,7 @@ export type GatewayEvent =
       type: "web_takeover";
       tabId: number;
       url?: string;
-      action: "takeover" | "abort" | "resume";
+      action: "takeover" | "abort" | "pause" | "resume";
       at: string;
     }
   | {

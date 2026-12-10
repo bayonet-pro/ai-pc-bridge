@@ -228,7 +228,11 @@ export function createBridgeUi(handlers: UiHandlers): BridgeUi {
       parts.push(t(`权限档位：${status.mode ?? "未知"}`, `Permission mode: ${status.mode ?? "unknown"}`));
       parts.push(t(`工具 ${status.tools.length} 个`, `${status.tools.length} tools`));
       parts.push(t(`白名单 ${status.whitelist.length} 个`, `${status.whitelist.length} whitelisted`));
-      parts.push(t(`连续接力上限 ${status.maxRounds} 轮`, `Max relay rounds: ${status.maxRounds}`));
+      parts.push(
+        status.maxRounds === null
+          ? t("连续接力不限回合", "Relay rounds: unlimited")
+          : t(`连续接力上限 ${status.maxRounds} 轮`, `Max relay rounds: ${status.maxRounds}`),
+      );
       if (status.paused) {
         parts.push(t("已暂停", "Paused"));
       }

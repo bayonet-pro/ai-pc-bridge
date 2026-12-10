@@ -10,14 +10,14 @@ function message(tool: string, args: Record<string, unknown> = {}): string {
 
 function createRelay(
   execute: (call: ParsedCall) => Promise<ExecuteResult>,
-  options: { maxRounds?: number; storage?: MemoryStorage } = {},
+  options: { maxRounds?: number | null; storage?: MemoryStorage } = {},
 ): { relay: RelayController; store: RelayStateStore; storage: MemoryStorage } {
   const storage = options.storage ?? new MemoryStorage();
   const store = new RelayStateStore(storage);
   const relay = new RelayController({
     store,
     execute,
-    maxRounds: options.maxRounds ?? 10,
+    maxRounds: options.maxRounds ?? null,
   });
   return { relay, store, storage };
 }
@@ -100,6 +100,30 @@ describe("RelayController", () => {
     const outcome = await relay.handleMessage("conv", message("fs_list_dir", { path: "b" }));
     expect(outcome.executed).toHaveLength(1);
     expect(outcome.roundsUsed).toBe(1);
+  });
+
+  it("同一调用块在新消息中重试时再次执行", async () => {
+    const execute = vi.fn(async () => okResult);
+    const { relay } = createRelay(execute);
+    await relay.store.load();
+    const block = `\`\`\`pc-bridge-call\n${JSON.stringify({ tool: "web_screenshot", args: { tabId: 7 } })}\n\`\`\``;
+    await relay.handleMessage("conv", `我先截图。\n\n${block}`);
+    const retry = await relay.handleMessage("conv", `刚才截图失败，我重试一次。\n\n${block}`);
+    expect(retry.executed).toHaveLength(1);
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it("默认不限回合，超过 10 轮仍继续接力", async () => {
+    const execute = vi.fn(async () => okResult);
+    const { relay } = createRelay(execute);
+    await relay.store.load();
+    let last: Awaited<ReturnType<RelayController["handleMessage"]>> | null = null;
+    for (let round = 0; round < 12; round += 1) {
+      last = await relay.handleMessage("conv", message("fs_list_dir", { path: `p${round}` }));
+    }
+    expect(execute).toHaveBeenCalledTimes(12);
+    expect(last?.roundsUsed).toBe(12);
+    expect(last?.limitReached).toBe(false);
   });
 
   it("不同会话互不影响去重与回合", async () => {

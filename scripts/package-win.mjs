@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,7 +238,46 @@ async function main() {
     path.join(releaseDir, "dist"),
     path.join(releaseDir, `out-${stamp}`),
   ];
-  for (const dir of [releaseDir, ...fallbackDirs]) {
+  // electron-builder 会先清空 release/win-unpacked 再写 exe；若用户正运行旧实例或遗留句柄
+  // 锁住 default_app.asar，清理阶段就会失败并把目录清空。提前探测，命中时直接跳过根目录输出。
+  const lockedProbe = path.join(releaseDir, "win-unpacked", "resources", "default_app.asar");
+  const rootLocked = (() => {
+    if (!isWindows || !existsSync(lockedProbe)) {
+      return false;
+    }
+    const probe = `${lockedProbe}.probe-${process.pid}`;
+    try {
+      renameSync(lockedProbe, probe);
+      renameSync(probe, lockedProbe);
+      return false;
+    } catch {
+      try {
+        if (existsSync(probe) && !existsSync(lockedProbe)) {
+          renameSync(probe, lockedProbe);
+        }
+      } catch {
+        // 探测文件改名失败说明锁确实存在，无需恢复
+      }
+      return true;
+    }
+  })();
+  const appRunning = (() => {
+    if (!isWindows) {
+      return false;
+    }
+    const result = spawnSync("tasklist", ["/FI", "IMAGENAME eq AI PC Bridge.exe", "/NH"], {
+      encoding: "utf8",
+    });
+    return typeof result.stdout === "string" && result.stdout.includes("AI PC Bridge.exe");
+  })();
+  const skipRoot = appRunning || rootLocked;
+  if (skipRoot) {
+    console.warn(
+      `\n[package:win] ${appRunning ? "检测到 AI PC Bridge 正在运行" : "release/win-unpacked 存在被占用的遗留文件"}，跳过 release 根目录，直接输出到 release/build`,
+    );
+  }
+  const primaryDirs = skipRoot ? fallbackDirs : [releaseDir, ...fallbackDirs];
+  for (const dir of primaryDirs) {
     try {
       await buildInto(dir);
       outputDir = dir;
@@ -248,7 +287,7 @@ async function main() {
         throw error;
       }
       console.warn(
-        `\n[package:win] 输出目录被占用（${error instanceof Error ? error.message : String(error)}），回退到 ${fallbackDirs[fallbackDirs.indexOf(dir) + 1]}`,
+        `\n[package:win] 输出目录被占用（${error instanceof Error ? error.message : String(error)}），回退到下一个输出目录`,
       );
       console.warn("通常是编辑器/杀软持有旧产物句柄；关闭占用程序后重新打包即可恢复标准路径。");
     }

@@ -7,7 +7,7 @@ export interface TakeoverNotification {
   type: "web_takeover";
   tabId: number;
   url?: string;
-  action: "takeover" | "abort" | "resume";
+  action: "takeover" | "abort" | "pause" | "resume";
 }
 
 export interface WebControllerOptions {
@@ -75,7 +75,7 @@ export class WebController {
   private readonly send: WebControllerOptions["send"];
   private readonly notify: WebControllerOptions["notify"];
   private readonly now: () => number;
-  private readonly takeover = new Map<number, { until: number; url?: string }>();
+  private readonly takeover = new Map<number, { until: number | null; url?: string; sticky: boolean }>();
 
   constructor(options: WebControllerOptions) {
     this.tabs = options.tabs;
@@ -84,11 +84,18 @@ export class WebController {
     this.now = options.now ?? (() => Date.now());
   }
 
-  markTakeover(tabId: number, action: "takeover" | "abort" | "resume", url?: string): void {
+  markTakeover(
+    tabId: number,
+    action: "takeover" | "abort" | "pause" | "resume",
+    url?: string,
+  ): void {
     if (action === "resume") {
       this.takeover.delete(tabId);
+    } else if (action === "takeover") {
+      this.takeover.set(tabId, { until: this.now() + TAKEOVER_TTL_MS, url, sticky: false });
     } else {
-      this.takeover.set(tabId, { until: this.now() + TAKEOVER_TTL_MS, url });
+      // 终止 / 暂停是显式叫停：不过期，也不会被新一轮指令自动恢复
+      this.takeover.set(tabId, { until: null, url, sticky: true });
     }
     this.notify({ type: "web_takeover", tabId, url, action });
   }
@@ -102,11 +109,32 @@ export class WebController {
     if (entry === undefined) {
       return false;
     }
-    if (this.now() > entry.until) {
+    if (entry.until !== null && this.now() > entry.until) {
       this.takeover.delete(tabId);
       return false;
     }
     return true;
+  }
+
+  // AI 发起新一轮指令前调用：解除「接管」这类临时暂停，让工具继续工作；
+  // 「终止」「暂停」保持锁定，只有用户在页面上手动恢复
+  async resumeForNewRound(): Promise<void> {
+    const tabs = await this.tabs.list();
+    for (const tab of tabs) {
+      const entry = this.takeover.get(tab.tabId);
+      if (entry?.sticky === true) {
+        continue;
+      }
+      if (entry !== undefined) {
+        this.takeover.delete(tab.tabId);
+        this.notify({ type: "web_takeover", tabId: tab.tabId, url: entry.url, action: "resume" });
+      }
+      try {
+        await this.call(tab.tabId, "resume", {});
+      } catch {
+        // 页面未注入脚本或已关闭时忽略
+      }
+    }
   }
 
   async handle(method: string, params: unknown): Promise<unknown> {
@@ -215,10 +243,15 @@ export class WebController {
 
   private async prepare(tabId: number): Promise<TabLike> {
     const tab = await this.tabs.assertManaged(tabId);
+    const entry = this.takeover.get(tabId);
     if (this.isTakenOver(tabId)) {
+      const hint =
+        entry?.sticky === true
+          ? "请在页面顶部状态条点击「继续」或「恢复 AI」"
+          : "AI 发起新一轮指令时会自动恢复";
       throw new WebFault(
         "TAKEN_OVER",
-        `标签页 #${tabId} 已被用户接管（${tab.url ?? "当前页面"}），AI 操作已暂停；请在页面顶部状态条点击「恢复 AI」`,
+        `标签页 #${tabId} 的 AI 操作已暂停（${tab.url ?? "当前页面"}）；${hint}`,
       );
     }
     return tab;

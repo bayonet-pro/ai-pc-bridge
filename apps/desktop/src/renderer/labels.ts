@@ -133,6 +133,18 @@ export interface UiText {
   debugHint: string;
   debugSimulate: string;
   debugSimulateToast: string;
+  bypassTitle: string;
+  bypassEnable: string;
+  bypassDisable: string;
+  bypassOn: string;
+  bypassOff: string;
+  bypassHint: string;
+  startupTitle: string;
+  startupEnable: string;
+  startupDisable: string;
+  startupOn: string;
+  startupOff: string;
+  startupHint: string;
 }
 
 const ZH: UiText = {
@@ -194,6 +206,18 @@ const ZH: UiText = {
   debugHint: "发起一条会被风险规则命中的模拟命令（echo Remove-Item -Recurse），用于肉眼验收右下角置顶审批弹窗。",
   debugSimulate: "模拟高危审批",
   debugSimulateToast: "已发起模拟高危命令",
+  bypassTitle: "高危自动通过",
+  bypassEnable: "开启高危自动通过",
+  bypassDisable: "关闭高危自动通过",
+  bypassOn: "已开启",
+  bypassOff: "已关闭",
+  bypassHint: "开启后，命中高危规则的操作（如递归删除、格式化磁盘）不再弹审批、直接执行，审计记录标记为 auto_bypass；急停与只看模式仍然有效。请仅在完全信任 AI 任务时开启。",
+  startupTitle: "开机启动",
+  startupEnable: "开启开机启动",
+  startupDisable: "关闭开机启动",
+  startupOn: "已开启",
+  startupOff: "已关闭",
+  startupHint: "开机后在托盘静默启动，不弹出控制面板；点击托盘图标可随时打开面板。",
 };
 
 const EN: UiText = {
@@ -255,6 +279,18 @@ const EN: UiText = {
   debugHint: "Runs a simulated command that hits the risk rules (echo Remove-Item -Recurse) to visually verify the top-most approval popup.",
   debugSimulate: "Simulate high-risk approval",
   debugSimulateToast: "Simulated high-risk command sent",
+  bypassTitle: "High-risk auto-approve",
+  bypassEnable: "Enable high-risk auto-approve",
+  bypassDisable: "Disable high-risk auto-approve",
+  bypassOn: "On",
+  bypassOff: "Off",
+  bypassHint: "When on, operations that hit high-risk rules (recursive delete, disk format, etc.) execute without an approval prompt and are audited as auto_bypass; emergency stop and view-only mode still apply. Enable only when you trust the AI task completely.",
+  startupTitle: "Start with Windows",
+  startupEnable: "Enable auto-start",
+  startupDisable: "Disable auto-start",
+  startupOn: "On",
+  startupOff: "Off",
+  startupHint: "Starts silently in the tray at sign-in without opening the panel; click the tray icon to open the panel anytime.",
 };
 
 export function uiText(locale: Locale): UiText {

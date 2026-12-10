@@ -23,6 +23,7 @@ function fakeTabs() {
   const groups = new Map<number, { title: string; color: string }>();
   const calls: string[] = [];
   let captureError: Error | null = null;
+  const captureFailures: Error[] = [];
   let tabSeq = 100;
   let groupSeq = 1;
   const activate = (tab: TabLike): void => {
@@ -112,6 +113,10 @@ function fakeTabs() {
       if (captureError !== null) {
         throw captureError;
       }
+      const nextFailure = captureFailures.shift();
+      if (nextFailure !== undefined) {
+        throw nextFailure;
+      }
       return "data:image/png;base64,ZmFrZQ==";
     },
   };
@@ -122,6 +127,9 @@ function fakeTabs() {
     calls,
     setCaptureError(error: Error | null) {
       captureError = error;
+    },
+    setCaptureFailures(errors: Error[]) {
+      captureFailures.push(...errors);
     },
   };
 }
@@ -254,6 +262,21 @@ describe("TabRegistry", () => {
     });
     expect(calls.at(-1)).toBe("update:55");
     expect(tabs.get(55)?.active).toBe(true);
+    expect(calls.filter((call) => call.startsWith("capture:"))).toHaveLength(1);
+  });
+
+  it("拖动标签页导致截图被拒时自动重试", async () => {
+    const { api, calls, setCaptureFailures } = fakeTabs();
+    const registry = new TabRegistry(memoryStorage(), api, async () => {});
+    const info = await registry.openTab("http://127.0.0.1/business.html", true);
+    setCaptureFailures([
+      new Error("Tabs cannot be edited right now (user may be dragging a tab)"),
+    ]);
+
+    const shot = await registry.captureScreenshot(info.tabId);
+
+    expect(shot.base64).toBe("ZmFrZQ==");
+    expect(calls.filter((call) => call.startsWith("capture:"))).toHaveLength(2);
   });
 
   it("拒绝截取不在格子内的标签页", async () => {

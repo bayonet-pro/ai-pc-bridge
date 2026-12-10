@@ -21,6 +21,8 @@ export interface StoreInit {
   whitelist: string[];
   hotkey: HotkeyState;
   locale?: Locale;
+  autoLaunch?: boolean;
+  autoApproveHighRisk?: boolean;
 }
 
 interface StoreState {
@@ -35,6 +37,8 @@ interface StoreState {
   runtime: { port: number; pid: number } | null;
   token: string | null;
   hotkey: HotkeyState;
+  autoLaunch: boolean;
+  autoApproveHighRisk: boolean;
   approvals: ApprovalView[];
   steps: TaskStepEntry[];
   audit: AuditEntry[];
@@ -75,6 +79,8 @@ export class DesktopStore {
       runtime: null,
       token: null,
       hotkey: init.hotkey,
+      autoLaunch: init.autoLaunch === true,
+      autoApproveHighRisk: init.autoApproveHighRisk === true,
       approvals: [],
       steps: [],
       audit: [],
@@ -152,6 +158,8 @@ export class DesktopStore {
       runtime: state.runtime ? { ...state.runtime } : null,
       token: state.token,
       hotkey: { ...state.hotkey },
+      autoLaunch: state.autoLaunch,
+      autoApproveHighRisk: state.autoApproveHighRisk,
       pendingApprovals: state.approvals.map((approval) => ({ ...approval })),
       steps: state.steps.slice(-MAX_STEPS),
       audit: state.audit.slice(0, MAX_AUDIT),

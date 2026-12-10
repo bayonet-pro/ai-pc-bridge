@@ -29,6 +29,10 @@ declare global {
 
 let handles = new Map<string, Element>();
 let takenOver = false;
+// 「终止」是显式叫停：不会被新一轮指令自动恢复，只能手动点「恢复 AI」
+let aborted = false;
+// 「暂停」同样是显式叫停：只能手动点「继续」，避免 AI 下一轮悄悄接着干
+let paused = false;
 let busy = 0;
 
 function sendEvent(event: AutomationEventName): void {
@@ -59,16 +63,36 @@ function install(): void {
   const bar = createBar({
     onTakeover: () => {
       takenOver = true;
+      aborted = false;
       bar.setTakenOver(true);
       sendEvent("takeover");
     },
     onAbort: () => {
       takenOver = true;
+      aborted = true;
       bar.setTakenOver(true);
       sendEvent("abort");
     },
+    onPause: () => {
+      takenOver = true;
+      paused = true;
+      bar.setTakenOver(true);
+      bar.setPaused(true);
+      sendEvent("pause");
+    },
+    onContinue: () => {
+      takenOver = false;
+      aborted = false;
+      paused = false;
+      bar.setPaused(false);
+      bar.setTakenOver(false);
+      sendEvent("resume");
+    },
     onResume: () => {
       takenOver = false;
+      aborted = false;
+      paused = false;
+      bar.setPaused(false);
       bar.setTakenOver(false);
       sendEvent("resume");
     },
@@ -83,6 +107,7 @@ function install(): void {
       return;
     }
     takenOver = true;
+    aborted = false;
     bar.setTakenOver(true);
     sendEvent("takeover");
   }
@@ -91,9 +116,17 @@ function install(): void {
   window.addEventListener("keydown", onUserEvent, true);
 
   function assertNotTakenOver(): void {
-    if (takenOver) {
-      fail("TAKEN_OVER", "用户已接管此页面，AI 操作已暂停；请先在页面顶部状态条点击「恢复 AI」");
+    if (!takenOver) {
+      return;
     }
+    fail(
+      "TAKEN_OVER",
+      aborted
+        ? "用户已终止 AI 操作；如需继续请在页面顶部状态条点击「恢复 AI」"
+        : paused
+          ? "工具已暂停；如需继续请在页面顶部状态条点击「继续」"
+          : "用户已接管此页面，AI 操作已暂停；AI 发起新一轮指令时会自动恢复，也可点击「恢复 AI」",
+    );
   }
 
   function assertSensitiveAllowed(payload: Record<string, unknown>): void {
@@ -139,12 +172,22 @@ function install(): void {
         return ok({
           ready: true,
           takenOver,
+          aborted,
+          paused,
           viewport: {
             width: window.innerWidth,
             height: window.innerHeight,
             dpr: window.devicePixelRatio || 1,
           },
         });
+      case "resume": {
+        if (aborted || paused) {
+          return ok({ takenOver, resumed: false });
+        }
+        takenOver = false;
+        bar.setTakenOver(false);
+        return ok({ takenOver: false, resumed: true });
+      }
       case "inspect":
         return ok({
           url: location.href,

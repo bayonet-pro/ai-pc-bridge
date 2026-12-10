@@ -77,6 +77,8 @@ export interface DesktopSnapshot {
   runtime: { port: number; pid: number } | null;
   token: string | null;
   hotkey: HotkeyState;
+  autoLaunch: boolean;
+  autoApproveHighRisk: boolean;
   pendingApprovals: ApprovalView[];
   steps: TaskStepEntry[];
   audit: AuditEntry[];
@@ -114,7 +116,7 @@ export type GatewayEventPayload =
       type: "web_takeover";
       tabId: number;
       url?: string;
-      action: "takeover" | "abort" | "resume";
+      action: "takeover" | "abort" | "pause" | "resume";
       at: string;
     }
   | {
@@ -151,6 +153,8 @@ export const IPC_CHANNELS = {
   startPairing: "desktop:start-pairing",
   simulateApproval: "desktop:simulate-approval",
   refreshAudit: "desktop:refresh-audit",
+  setAutoLaunch: "desktop:set-auto-launch",
+  setAutoApproveHighRisk: "desktop:set-auto-approve-high-risk",
   snapshot: "desktop:snapshot",
 } as const;
 
@@ -171,4 +175,6 @@ export interface DesktopApi {
   startPairing: () => Promise<ActionResult>;
   simulateApproval: () => Promise<ActionResult>;
   refreshAudit: () => Promise<ActionResult>;
+  setAutoLaunch: (enabled: boolean) => Promise<ActionResult>;
+  setAutoApproveHighRisk: (enabled: boolean) => Promise<ActionResult>;
 }

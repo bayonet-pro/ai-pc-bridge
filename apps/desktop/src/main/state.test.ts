@@ -96,6 +96,25 @@ describe("DesktopStore", () => {
     expect(store.snapshot().whitelist).toEqual(["D:\\work"]);
   });
 
+  it("开机启动与高危自动通过默认关闭，可初始化并更新", () => {
+    const store = createStore();
+    expect(store.snapshot().autoLaunch).toBe(false);
+    expect(store.snapshot().autoApproveHighRisk).toBe(false);
+
+    const enabled = new DesktopStore({
+      mode: "assist",
+      whitelist: ["D:\\work"],
+      hotkey,
+      autoLaunch: true,
+      autoApproveHighRisk: true,
+    });
+    expect(enabled.snapshot().autoLaunch).toBe(true);
+    expect(enabled.snapshot().autoApproveHighRisk).toBe(true);
+
+    enabled.patch({ autoApproveHighRisk: false });
+    expect(enabled.snapshot().autoApproveHighRisk).toBe(false);
+  });
+
   it("倒计时按创建时间与时长计算", () => {
     const item = approval("a1", "2026-01-01T00:00:00.000Z");
     expect(remainingSeconds(item, Date.parse("2026-01-01T00:00:10.000Z"))).toBe(50);

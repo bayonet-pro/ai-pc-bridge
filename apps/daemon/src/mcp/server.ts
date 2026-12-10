@@ -120,7 +120,7 @@ function toolResult(result: ToolSuccess): McpToolResult {
 export function createMcpServer(options: McpBridgeOptions): McpServer {
   const server = new McpServer({
     name: options.name ?? "ai-pc-bridge",
-    version: options.version ?? "0.1.3",
+    version: options.version ?? "0.1.4",
   });
 
   for (const descriptor of TOOL_DEFINITIONS) {

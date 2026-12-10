@@ -45,6 +45,8 @@ button:hover { filter: brightness(1.15); }
 export interface BarHandlers {
   onTakeover: () => void;
   onAbort: () => void;
+  onPause: () => void;
+  onContinue: () => void;
   onResume: () => void;
 }
 
@@ -52,6 +54,7 @@ export interface BarController {
   show: () => void;
   hideSoon: (delayMs?: number) => void;
   setTakenOver: (takenOver: boolean) => void;
+  setPaused: (paused: boolean) => void;
   isTakenOver: () => boolean;
   ownsEventPath: (path: EventTarget[]) => boolean;
   destroy: () => void;
@@ -80,6 +83,9 @@ export function createBar(handlers: BarHandlers): BarController {
   takeoverButton.type = "button";
   takeoverButton.className = "primary";
   takeoverButton.textContent = t("我来接管", "I’ll take over");
+  const pauseButton = document.createElement("button");
+  pauseButton.type = "button";
+  pauseButton.textContent = t("暂停", "Pause");
   const abortButton = document.createElement("button");
   abortButton.type = "button";
   abortButton.className = "danger";
@@ -88,15 +94,30 @@ export function createBar(handlers: BarHandlers): BarController {
   resumeButton.type = "button";
   resumeButton.textContent = t("恢复 AI", "Resume AI");
   resumeButton.hidden = true;
+  const continueButton = document.createElement("button");
+  continueButton.type = "button";
+  continueButton.className = "primary";
+  continueButton.textContent = t("继续", "Continue");
+  continueButton.hidden = true;
   const closeButton = document.createElement("button");
   closeButton.type = "button";
   closeButton.textContent = t("关闭", "Close");
   closeButton.hidden = true;
-  bar.append(dot, label, takeoverButton, abortButton, resumeButton, closeButton);
+  bar.append(
+    dot,
+    label,
+    takeoverButton,
+    pauseButton,
+    abortButton,
+    resumeButton,
+    continueButton,
+    closeButton,
+  );
   shadow.append(style, bar);
   (document.documentElement ?? document.body).append(host);
 
   let takenOver = false;
+  let paused = false;
   let hideTimer: number | null = null;
 
   function clearHideTimer(): void {
@@ -107,21 +128,31 @@ export function createBar(handlers: BarHandlers): BarController {
   }
 
   function render(): void {
+    const halted = takenOver || paused;
     bar.hidden = false;
-    bar.classList.toggle("taken", takenOver);
-    label.textContent = takenOver
-      ? t("已由你接管 · AI 操作已暂停", "Taken over by you · AI paused")
-      : t("AI 正在操作此页面", "AI is operating this page");
-    takeoverButton.hidden = takenOver;
-    abortButton.hidden = takenOver;
-    resumeButton.hidden = !takenOver;
-    closeButton.hidden = !takenOver;
+    bar.classList.toggle("taken", halted);
+    label.textContent = paused
+      ? t("工具已暂停 · AI 不会操作此页面", "Tools paused · AI will not act on this page")
+      : takenOver
+        ? t("已由你接管 · AI 操作已暂停", "Taken over by you · AI paused")
+        : t("AI 正在操作此页面", "AI is operating this page");
+    takeoverButton.hidden = halted;
+    pauseButton.hidden = halted;
+    abortButton.hidden = halted;
+    resumeButton.hidden = !takenOver || paused;
+    continueButton.hidden = !paused;
+    closeButton.hidden = !halted;
   }
 
   takeoverButton.addEventListener("click", (event) => {
     event.stopPropagation();
     setTakenOver(true);
     handlers.onTakeover();
+  });
+  pauseButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setPaused(true);
+    handlers.onPause();
   });
   abortButton.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -132,6 +163,11 @@ export function createBar(handlers: BarHandlers): BarController {
     event.stopPropagation();
     setTakenOver(false);
     handlers.onResume();
+  });
+  continueButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setPaused(false);
+    handlers.onContinue();
   });
   closeButton.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -147,19 +183,28 @@ export function createBar(handlers: BarHandlers): BarController {
     takenOver = next;
     clearHideTimer();
     render();
-    if (!next) {
+    if (!next && !paused) {
+      hideSoon();
+    }
+  }
+
+  function setPaused(next: boolean): void {
+    paused = next;
+    clearHideTimer();
+    render();
+    if (!next && !takenOver) {
       hideSoon();
     }
   }
 
   function hideSoon(delayMs = 6000): void {
     clearHideTimer();
-    if (takenOver) {
+    if (takenOver || paused) {
       return;
     }
     hideTimer = window.setTimeout(() => {
       hideTimer = null;
-      if (!takenOver) {
+      if (!takenOver && !paused) {
         bar.hidden = true;
       }
     }, delayMs);
@@ -168,12 +213,13 @@ export function createBar(handlers: BarHandlers): BarController {
   return {
     show(): void {
       render();
-      if (!takenOver) {
+      if (!takenOver && !paused) {
         hideSoon();
       }
     },
     hideSoon,
     setTakenOver,
+    setPaused,
     isTakenOver: () => takenOver,
     ownsEventPath(path: EventTarget[]): boolean {
       return path.includes(host);
